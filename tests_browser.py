@@ -1,5 +1,6 @@
 """Exercise the React UI against an isolated Job Studio server with local test data."""
 import os
+from datetime import datetime, timedelta, timezone
 import subprocess
 import sys
 import tempfile
@@ -87,6 +88,36 @@ def test_browser():
                 expect(page.get_by_role("button", name="Python Engineer", exact=False)).to_have_count(0)
                 page.get_by_label("Профиль поиска").select_option(label="Основной")
                 expect(page.get_by_role("button", name="Python Engineer", exact=False)).to_be_visible()
+                # Populate after calibration so this geometry fixture does not affect the review cohort.
+                now = datetime.now(timezone.utc)
+                for i, age in enumerate((0.2, 0.5, 2, 8)):
+                    core.put(dict(title=f"Fixture {i} Python developer for machine learning infrastructure",
+                                  company="Example long employer name", url=f"https://justjoin.it/job-offer/layout-{i}",
+                                  source="Fixture", location="Remote", description="Test",
+                                  published_at=(now-timedelta(days=age)).isoformat()))
+                page.reload()
+                page.get_by_label("Область поиска").select_option("all")
+                page.get_by_label("Поиск", exact=True).fill("Fixture")
+                fresh = page.get_by_label("Свежесть")
+                cards = page.locator(".list .job")
+                fresh.select_option("1")
+                expect(cards).to_have_count(2)
+                fresh.select_option("7")
+                expect(cards).to_have_count(3)
+                fresh.select_option("")
+                expect(cards).to_have_count(5)
+                page.set_viewport_size({"width": 375, "height": 667})
+                previous_bottom = 0
+                for card in cards.all():
+                    bounds = card.bounding_box()
+                    assert bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= 376, bounds
+                    assert bounds["y"] >= previous_bottom, bounds
+                    previous_bottom = bounds["y"] + bounds["height"]
+                    for child in card.locator(".job-title, .muted").all():
+                        box = child.bounding_box()
+                        assert box and box["height"] > 0 and box["y"] >= bounds["y"] and box["y"] + box["height"] <= previous_bottom, (bounds, box)
+                cards.filter(has_text="Fixture 3 Python developer").click()
+                expect(page.locator(".detail")).to_contain_text("Fixture 3 Python developer")
                 assert not errors, errors
                 browser.close()
         finally:

@@ -50,6 +50,7 @@ class ApplicationBrowserTests(unittest.TestCase):
             route.fulfill(content_type="text/html", body=self.form)
         elif route.request.url.endswith("/receipt") and route.request.method == "POST":
             self.posts += 1
+            self.payload = route.request.post_data
             if self.drop:
                 route.abort()
             else:
@@ -69,6 +70,38 @@ class ApplicationBrowserTests(unittest.TestCase):
         self.assertTrue(self.runner.lock.acquire(timeout=25), self.runner.state)
         self.runner.lock.release()
         return apps.application_events()
+
+    def test_justjoin_modal_records_manual_step_then_submits(self):
+        self.url = "https://justjoin.it/job-offer/fixture"
+        self.form = """<input aria-label="Email" id="background">
+          <button onclick="document.querySelector('dialog').showModal()">Apply</button>
+          <dialog><h2>You apply for</h2><form action="/receipt" method="post">
+          <label>First and last name*<input name="name" required></label>
+          <label>Email*<input name="email" type="email" required></label>
+          <label>Add document<input name="cv" type="file" hidden required></label>
+          <div><label><input type="checkbox" role="switch" onchange="message.hidden=!this.checked">
+          <span>Attach a message for the employer</span></label></div>
+          <label id="message" hidden>Introduce yourself (LinkedIn/Github links)<textarea name="letter"></textarea></label>
+          <label><input name="consent" type="checkbox" required>Fixture recruitment consent</label>
+          <label><input name="marketing" type="checkbox">Marketing</label>
+          <button>Apply</button></form></dialog>"""
+        apps.save_applicant(dict(github="https://example.invalid/profile"))
+        self.start()
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and not self.runner.state["waiting"]:
+            time.sleep(.05)
+        events = apps.application_events()
+        self.assertTrue(self.runner.state["waiting"], events)
+        self.assertEqual(self.posts, 0)
+        self.assertEqual(events[-1]["state"], "needs_input")
+        self.assertIn("Fixture recruitment consent", events[-1]["message"])
+        question, = self.runner.state["questions"]
+        self.runner.accept_answers(self.job_id, {question["id"]: True})
+        self.assertEqual(self.finish()[-1]["state"], "submitted")
+        from urllib.parse import parse_qs
+        self.assertEqual(parse_qs(self.payload), dict(name=["Test Candidate"], email=["fixture@example.invalid"],
+                         cv=["test.pdf"], letter=["Test letter\r\nhttps://example.invalid/profile"],
+                         consent=["on"]))
 
     def test_cv_refused_before_submit(self):
         self.form = self.form.replace("type=file", """type=file onchange="this.setCustomValidity('PDF too large')" """)

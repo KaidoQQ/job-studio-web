@@ -120,6 +120,9 @@ def answer_for(field, person, draft):
         "your name",
     ):
         return (person["first_name"] + " " + person["last_name"]).strip()
+    if label == "introduce yourself (linkedin/github links)":
+        links = [person[key] for key in ("github", "linkedin") if person.get(key) and person[key] not in draft]
+        return "\n".join([draft, *links]).strip()
     if label in ("i want to attach my cv", "attach my cv"):
         return True
     if label in (
@@ -314,7 +317,7 @@ def prepare_embedded_form(page, scope, person, draft, progress):
                 else:
                     toggle.click(timeout=2500)
             try:
-                page.locator(
+                scope.locator(
                     "textarea:visible,[contenteditable=true]:visible"
                 ).first.wait_for(state="visible", timeout=2500)
             except Exception:
@@ -327,7 +330,7 @@ def prepare_embedded_form(page, scope, person, draft, progress):
                     nearby = toggle.locator("..").locator("input[type=checkbox]")
                     if nearby.count() == 1:
                         nearby.check()
-                if not page.locator(
+                if not scope.locator(
                     "textarea:visible,[contenteditable=true]:visible"
                 ).count():
                     progress(
@@ -384,9 +387,11 @@ def is_success(page):
 def fill_form(page, person, draft, on_progress=None):
     progress = on_progress or (lambda message: None)
     missing = []
+    marked = page.locator("[data-job-studio-scope]")
+    scope = marked if marked.count() else page
     fields = page.evaluate(FIELDS)
     for field in fields:
-        element = page.locator(f'[data-job-studio-field="{field["index"]}"]')
+        element = scope.locator(f'[data-job-studio-field="{field["index"]}"]')
         kind = field["type"]
         if kind == "file":
             if field["fileCount"]:
@@ -462,8 +467,7 @@ def fill_form(page, person, draft, on_progress=None):
         elif field["required"]:
             missing.append(field["label"] or "Required unlabelled field")
     # Includes custom validation; does not submit or dispatch synthetic clicks.
-    scope = page.locator("[data-job-studio-scope]")
-    invalid = (scope if scope.count() else page).locator(
+    invalid = scope.locator(
         "input:invalid,select:invalid,textarea:invalid"
     )
     if any(invalid.nth(i).is_visible() for i in range(invalid.count())) and not missing:
@@ -561,7 +565,7 @@ class ApplicationRunner:
         pending = [
             q
             for q in questions
-            if q["id"] not in self.question_cache and q["kind"] != "manual"
+            if q["id"] not in self.question_cache and q["kind"] not in ("manual", "file", "radio", "checkbox", "combobox")
         ]
         if pending:
             self.update(
@@ -619,12 +623,12 @@ class ApplicationRunner:
 
     def pause(self, message, page):
         self.resume.clear()
-        self.state["waiting"] = True
         try:
             self.state["diagnostics"] = diagnostics(page)
         except Exception:
             self.state["diagnostics"] = {}
         self.update("needs_input", message, page)
+        self.state["waiting"] = True
         while not self.cancel.is_set():
             # Pump Playwright events so URL changes/manual completion are visible on resume.
             page.wait_for_timeout(100)

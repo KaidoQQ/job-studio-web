@@ -88,6 +88,7 @@ class ApplicationTests(unittest.TestCase):
         file = MagicMock()
         file.count.return_value = 1
         file.input_value.return_value = ""
+        file.evaluate.return_value = ""
         scope.locator.side_effect = lambda s: (
             file if s == "input[type=file]" else textarea
         )
@@ -180,6 +181,7 @@ class ApplicationTests(unittest.TestCase):
             dict(index=1, label="Country", type="select-one", value="", required=True),
         ]
         page.locator.return_value.count.return_value = 0
+        page.locator.return_value.evaluate.return_value = ""
         self.assertEqual(fill_form(page, self.person, "Letter"), [])
         page.locator.return_value.set_input_files.assert_called_once_with("test.pdf")
         page.locator.return_value.select_option.assert_called_once_with(label="Poland")
