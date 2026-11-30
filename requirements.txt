@@ -5,4 +5,5 @@ keyring>=25,<26
 mcp>=1.26,<2
 playwright>=1.50,<2
 pypdf>=6,<7
+python-docx>=1.2,<2
 seleniumbase>=4.50,<5

@@ -13,7 +13,7 @@ export async function post(path, data = {}) {
   return result;
 }
 
-export function useStudio() {
+export function useStudio(owner) {
   const [state, setState] = useState(null),
     [offline, setOffline] = useState(false),
     [busy, setBusy] = useState(false),
@@ -24,7 +24,7 @@ export function useStudio() {
   const refresh = useCallback(async () => {
     const seq = ++version.current;
     try {
-      const res = await fetch("/api/state", { cache: "no-store" });
+      const res = await fetch("/api/state?owner=" + owner, { cache: "no-store", headers: { "X-Studio-Token": document.querySelector('meta[name="studio-token"]').content } });
       if (!res.ok) throw Error();
       const data = await res.json();
       if (seq === version.current) {
@@ -34,7 +34,7 @@ export function useStudio() {
     } catch {
       if (seq === version.current) setOffline(true);
     }
-  }, []);
+  }, [owner]);
   useEffect(() => {
     let active = true,
       poll;

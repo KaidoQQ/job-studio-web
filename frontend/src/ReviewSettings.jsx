@@ -22,20 +22,20 @@ export default function ReviewSettings({ data, busy, action }) {
   function change(key, value) { setForm(prev => ({ ...prev, [key]: value })); }
   return <div>
     <div className="actions">
-      <Field label="Профиль проверки">
+      <Field label="Профиль поиска">
         <select value={data.owner} disabled={busy} onChange={e => action("state", {owner: Number(e.target.value)})}>
           {data.profiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
       </Field>
-      <Button disabled={busy} onClick={() => open(false)}>Настройки проверки</Button>
+      <Button disabled={busy} onClick={() => open(false)}>Настройки поиска</Button>
       <Button disabled={busy} onClick={() => open(true)}>Создать профиль</Button>
     </div>
     {form && <form className="panel" onSubmit={async e => {
       e.preventDefault();
       if (await action("profile", {config: form, create: creating})) setForm(null);
     }}>
-      <h3>{creating ? "Новый профиль проверки" : "Настройки следующей подборки"}</h3>
-      <p className="muted">У профиля своя история оценок. Источники вакансий общие для этой установки и доступны во вкладке «Настройки».</p>
+      <h3>{creating ? "Новый профиль поиска" : "Настройки поиска вакансий"}</h3>
+      <p className="muted">Города, формат и ключевые слова применяются к выдаче этого профиля. Источники вакансий общие для этой установки и доступны во вкладке «Настройки».</p>
       <div className="row">
         {Object.entries(textFields).map(([key, label]) => <Field key={key} label={label}>
           {key === "profile"

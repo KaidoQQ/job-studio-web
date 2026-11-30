@@ -120,6 +120,51 @@ def state(owner=1, batch=None):
             "missed": sum(r["choice"] == "want" and r["deferred"] for r in answered)}
 
 
+def profile(owner=1):
+    with core.connect() as db:
+        _schema(db)
+        return _profile(db, owner)
+
+
+def matching_jobs(db, cfg, *, owner=None):
+    """Use the same eligibility and geographic ranking for search and calibration."""
+    date = "julianday(COALESCE(NULLIF(published_at,''),created))"
+    extra = ""
+    params = [f"-{cfg['days']} days"]
+    if owner is not None:
+        extra = "AND status != 'reviewed' AND NOT EXISTS (SELECT 1 FROM review_cards r WHERE r.owner=? AND r.job_id=jobs.id)"
+        params.append(owner)
+    if table_exists(db, "applications"):
+        extra += " AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id=jobs.id)"
+    rows = db.execute(f"""SELECT id,title,company,url,location,work_mode,published_at,created,status,source
+        FROM jobs WHERE status IN ('new','draft','reviewed')
+        AND (COALESCE(expires_at,'')='' OR julianday(expires_at)>julianday('now'))
+        AND {date} BETWEEN julianday('now',?) AND julianday('now') {extra}
+        ORDER BY {date} DESC, id""", params)
+    words = [w.strip().casefold() for w in cfg["keywords"].split(",") if w.strip()]
+    ranked = []
+    for row in rows:
+        job = dict(row)
+        job["location"] = workplace.city_label(job["location"])
+        rank = workplace.priority(job, cfg)
+        if rank is not None and (not words or any(w in job["title"].casefold() for w in words)):
+            ranked.append((rank, job))
+    ranked.sort(key=lambda pair: pair[0])
+    return [job for _, job in ranked]
+
+
+def search(owner=1, offset=0, limit=20):
+    if not isinstance(offset, int) or offset < 0 or not isinstance(limit, int) or not 1 <= limit <= 100:
+        raise ValueError("Use offset >= 0 and limit 1..100")
+    with core.connect() as db:
+        _schema(db)
+        cfg = _profile(db, owner)
+        matches = matching_jobs(db, cfg)
+    criteria = {key: cfg[key] for key in ("days","keywords","office","office_cities","hybrid","hybrid_cities","remote","unknown")}
+    return {"criteria": criteria, "owner": owner, "total": len(matches), "jobs": matches[offset:offset+limit],
+            "next_offset": offset+limit if offset+limit < len(matches) else None}
+
+
 def start(owner=1, next_after=None):
     with START_LOCK:
         existing = state(owner)
@@ -127,31 +172,17 @@ def start(owner=1, next_after=None):
             return existing
         cfg = existing["config"]
         with core.connect() as db:
-            untouched = ("AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id=jobs.id)"
-                         if table_exists(db, "applications") else "")
-            date = "julianday(COALESCE(NULLIF(published_at,''),created))"
-            rows = db.execute(f"""SELECT id,title,company,url,location,work_mode,description,published_at,created
-                FROM jobs WHERE status IN ('new','draft')
-                AND (COALESCE(expires_at,'')='' OR julianday(expires_at)>julianday('now'))
-                AND {date} BETWEEN julianday('now',?) AND julianday('now') {untouched}
-                AND NOT EXISTS (SELECT 1 FROM review_cards r WHERE r.owner=? AND r.job_id=jobs.id)
-                ORDER BY {date} DESC, id""", (f"-{cfg['days']} days", owner))
-            ranked = []
-            words = [w.strip().casefold() for w in cfg["keywords"].split(",") if w.strip()]
-            for row in rows:
-                job = _display(dict(row), row)
-                rank = workplace.priority(job, cfg)
-                if rank is not None and (not words or any(w in job["title"].casefold() for w in words)):
-                    ranked.append((rank,job))
-        ranked.sort(key=lambda pair: pair[0])
-        if not ranked:
+            candidates = matching_jobs(db, cfg, owner=owner)[:cfg["size"]]
+            for job in candidates:
+                job["description"] = db.execute("SELECT description FROM jobs WHERE id=?", (job["id"],)).fetchone()[0]
+        if not candidates:
             raise ValueError("Нет новых вакансий по этим настройкам. Измените условия или соберите вакансии в настройках источников.")
         inputs, notes = prescore.scoring_inputs(cfg, enable_gate=True, cv_path=cfg["cv_path"])
         if notes:
             raise ValueError("Для сравнения проверьте целевые должности, опыт и доступность CV в настройках профиля.")
         items = []
         batch = existing["batch"] + 1
-        for _, job in ranked[:cfg["size"]]:
+        for job in candidates:
             result = prescore.score_job(job, inputs)
             reason = prescore.scored_deferral(job, result)
             evidence = reason or result["signals"]["requirements"]["evidence"]

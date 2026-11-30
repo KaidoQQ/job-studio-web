@@ -659,6 +659,18 @@ pre {
     Consolas,
     monospace;
 }
+.resume-editor {
+  width: min(840px, 92vw);
+  max-height: 90vh;
+  overflow-y: auto;
+  margin: auto;
+  color: inherit;
+  color-scheme: dark;
+}
+.resume-editor::backdrop { background: rgb(10 8 15 / 78%); }
+.resume-editor textarea { width: 100%; line-height: 1.55; }
+.search-profile { margin-bottom: 18px; }
+.search-profile > button { margin-top: 10px; }
 .review-description {
   max-height: 42vh;
   overflow-y: auto;

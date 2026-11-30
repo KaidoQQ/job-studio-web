@@ -510,21 +510,21 @@ class Runner:
         self.state["message"] = message
         self.state["events"] = (self.state["events"] + [message])[-80:]
 
-    def start(self, drafts=True):
+    def start(self, drafts=True, search_profile=None):
         if not self.lock.acquire(blocking=False):
             return False
         self.stop.clear()
         self.state["running"] = True
-        threading.Thread(target=self.run, args=(drafts,), daemon=True).start()
+        threading.Thread(target=self.run, args=(drafts, search_profile), daemon=True).start()
         return True
 
-    def draft_new(self, cfg):
+    def draft_new(self, cfg, search_profile=None):
         from .prescore import deferral_reason, scoring_inputs
 
         inputs = None
         if cfg["prescore_filter"]:
             try:
-                inputs, notes = scoring_inputs(cfg, enable_gate=True)
+                inputs, notes = scoring_inputs(cfg, enable_gate=True, cv_path=search_profile['cv_path'] if search_profile else None)
                 if notes:
                     inputs = None
                     self.log("Career-Ops: incomplete profile; proceeding with all candidates")
@@ -535,10 +535,14 @@ class Runner:
         # Snapshot IDs only. A deferred entry must not consume a letter slot
         # or prevent older eligible jobs from being reached on the next run.
         with connect() as db:
-            ids = [r[0] for r in db.execute(
-                f"SELECT id FROM jobs WHERE {eligible} ORDER BY {NEWEST_ORDER}, id LIMIT ?",
-                (-1 if inputs is not None else cfg["limit"],),
-            )]
+            if search_profile:
+                from .filter_review import matching_jobs
+                ids = [j["id"] for j in matching_jobs(db, search_profile) if j["status"] == "new"]
+            else:
+                ids = [r[0] for r in db.execute(
+                    f"SELECT id FROM jobs WHERE {eligible} ORDER BY {NEWEST_ORDER}, id LIMIT ?",
+                    (-1 if inputs is not None else cfg["limit"],),
+                )]
         generated = 0
         deferred = 0
         for job_id in ids:
@@ -577,9 +581,13 @@ class Runner:
         if deferred:
             self.log(f"Career-Ops: deferred {deferred} bulk letters")
 
-    def run(self, drafts):
+    def run(self, drafts, search_profile=None):
         try:
             cfg = settings()
+            if search_profile:
+                cfg = {**cfg, "keywords": search_profile["keywords"] or cfg["keywords"],
+                       "profile": search_profile["profile"], "prescore_roles": search_profile["prescore_roles"],
+                       "prescore_annual_pln": search_profile["prescore_annual_pln"]}
             words = [s.strip().lower() for s in cfg["keywords"].split(",") if s.strip()]
             excluded = [
                 s.strip().lower() for s in cfg["exclude"].split(",") if s.strip()
@@ -664,7 +672,10 @@ class Runner:
                         source["name"] + ": " + type(exc).__name__ + " — source skipped"
                     )
             if drafts:
-                self.draft_new(cfg)
+                if search_profile is None:
+                    self.draft_new(cfg)
+                else:
+                    self.draft_new(cfg, search_profile=search_profile)
             self.log(
                 "Stopped" if self.stop.is_set() else "Run complete — review your drafts"
             )

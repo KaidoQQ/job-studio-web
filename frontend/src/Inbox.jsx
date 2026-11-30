@@ -4,6 +4,7 @@ import { post } from "./studio";
 import Prescore from "./Prescore";
 export default function Inbox({
   state,
+  openCv,
   selected,
   choose,
   edit,
@@ -14,7 +15,9 @@ export default function Inbox({
   busy,
 }) {
   const jobs = state.jobs;
-  const visible = jobs.filter((j) => {
+  const byId = new Map(jobs.map(j => [j.id,j]));
+  const pool = filters.scope === "all" ? jobs : state.search.ids.map(id => byId.get(id)).filter(Boolean);
+  const visible = pool.filter((j) => {
     const age = Date.now() - Date.parse(j.published_at);
     return (
       (!filters.days || (age >= 0 && age < Number(filters.days) * 86400000)) &&
@@ -58,6 +61,10 @@ export default function Inbox({
         ))}
       </div>
       <div className="toolbar">
+        <select aria-label="Область поиска" {...selectFilter("scope")}>
+          <option value="matches">По профилю ({state.search.ids.length})</option>
+          <option value="all">Все сохранённые</option>
+        </select>
         <input
           aria-label="Поиск"
           placeholder="Компания, должность, источник…"
@@ -107,7 +114,7 @@ export default function Inbox({
         </div>
         <div className="panel detail">
           {job ? (
-            <Detail job={job} {...{ state, edit, setEdit, act, busy }} />
+            <Detail job={job} {...{ state, edit, setEdit, act, busy, openCv }} />
           ) : (
             <div className="empty">
               <div className="empty-visual">
@@ -121,7 +128,7 @@ export default function Inbox({
     </section>
   );
 }
-function Detail({ job, state, edit, setEdit, act, busy }) {
+function Detail({ job, state, edit, setEdit, act, busy, openCv }) {
   const draft = edit?.draft ?? job.draft ?? "",
     status = edit?.status ?? job.status;
   const attempt = state.applications.find((a) => a.job_id === job.id);
@@ -144,7 +151,9 @@ function Detail({ job, state, edit, setEdit, act, busy }) {
       <p className="muted">
         {[job.company, workplace(job)].filter(Boolean).join(" · ")}
       </p>
-      <Prescore key={job.id} jobId={job.id} />
+      <Button icon="file" onClick={() => openCv(job.id)}>CV под вакансию</Button>
+      <Prescore key={state.search.owner + job.id} jobId={job.id} owner={state.search.owner} />
+      {state.search.owner === 1 && <>
       {job.error && <p>{job.error}</p>}
       <textarea
         aria-label="Черновик письма"
@@ -219,6 +228,7 @@ function Detail({ job, state, edit, setEdit, act, busy }) {
             ))}
         </>
       )}
+      </>}
       <details>
         <summary>Описание вакансии</summary>
         <pre>{job.description}</pre>

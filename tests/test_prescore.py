@@ -75,4 +75,4 @@ class PrescoreTests(unittest.TestCase):
             score_vacancy("missing")
         with patch.object(mcp_server, "request", return_value={"score": 4}) as request:
             self.assertEqual(mcp_server.prescore_vacancy("id"), {"score": 4})
-        request.assert_called_once_with("/api/prescore", {"id": "id"}, timeout=20)
+        request.assert_called_once_with("/api/prescore", {"id": "id", "owner": 1}, timeout=20)

@@ -1,33 +1,27 @@
 import React, { useEffect, useState } from "react";
 import { post } from "./studio";
 import { Button } from "./ui";
-import ReviewSettings from "./ReviewSettings";
 import { workplace } from "./ui";
 
 const choices = { want: "Хочу откликнуться", skip: "Пропустить", unsure: "Не уверен" };
 
-export default function FilterReview() {
+export default function FilterReview({ owner = 1 }) {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   useEffect(() => {
     let mounted = true;
-    const owner = Number(localStorage.getItem("reviewOwner")) || 1;
-    post("review/state", { owner }).catch(err => {
-      if (owner !== 1) return post("review/state");
-      throw err;
-    }).then(result => { if (mounted) setData(result); })
+    post("review/state", { owner }).then(result => { if (mounted) setData(result); })
       .catch(err => { if (mounted) setError(err.message); })
       .finally(() => { if (mounted) setBusy(false); });
     return () => { mounted = false; };
-  }, []);
+  }, [owner]);
   async function action(path, payload) {
     setBusy(true);
     setError("");
     try {
       const result = await post("review/" + path, { owner: data?.owner || 1, ...payload });
       setData(result);
-      localStorage.setItem("reviewOwner", String(result.owner));
       return true;
     }
     catch (err) { setError(err.message); }
@@ -40,7 +34,6 @@ export default function FilterReview() {
   return (
     <section className="section panel filter-review" aria-label="Проверка фильтра">
       <h2>Проверка фильтра</h2>
-      {data && <ReviewSettings key={data.owner} {...{ data, busy, action }} />}
       {data?.batches.length > 0 && <label>Подборка
         <select aria-label="Подборка" value={data.batch} disabled={busy} onChange={e => action("state", { batch: Number(e.target.value) })}>
           {data.batches.map(n => <option key={n} value={n}>{n}</option>)}
