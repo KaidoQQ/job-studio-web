@@ -27,6 +27,9 @@ def test_browser():
                 page.goto(url, wait_until="domcontentloaded")
                 page.get_by_role("button", name="Настройки", exact=True).click()
                 profile = page.get_by_label("Подтверждённый опыт для генерации писем")
+                bulk_filter = page.get_by_role("checkbox", name="Пропускать слабые совпадения", exact=False)
+                expect(bulk_filter).not_to_be_checked()
+                bulk_filter.check()
                 profile.fill("Test profile")
                 page.get_by_role("button", name="Сохранить настройки").click()
                 expect(page.get_by_text("Настройки сохранены", exact=True)).to_be_visible()
@@ -51,6 +54,7 @@ def test_browser():
                 expect(letter).to_have_value("First draft")
                 page.get_by_role("button", name="Настройки", exact=True).click()
                 expect(profile).to_have_value("Test profile")
+                expect(bulk_filter).to_be_checked()
                 assert not errors, errors
                 browser.close()
         finally:
