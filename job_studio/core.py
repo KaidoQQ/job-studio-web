@@ -22,6 +22,7 @@ from urllib.parse import (
 )
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
+from . import workplace
 from .credentials import get_key, model_name
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -81,7 +82,7 @@ def connect():
         source TEXT, description TEXT, location TEXT, created TEXT,
         draft TEXT DEFAULT '', status TEXT DEFAULT 'new', error TEXT DEFAULT '')""")
     columns = {row[1] for row in db.execute("PRAGMA table_info(jobs)")}
-    for column in ("published_at", "expires_at"):
+    for column in ("published_at", "expires_at", "work_mode"):
         if column not in columns:
             db.execute(f"ALTER TABLE jobs ADD COLUMN {column} TEXT DEFAULT ''")
     try:
@@ -165,7 +166,7 @@ class Document(HTMLParser):
     def description_text(self):
         text = " ".join(self.text)
         # Some ATS editors wrap a paragraph inside every list item.
-        return re.sub(r"(?m)^[ \t]*-[ \t]*\n\s*(?=\S)", "- ", text).strip()
+        return workplace.compact(re.sub(r"(?m)^[ \t]*-[ \t]*\n\s*(?=\S)", "- ", text))
 
     def handle_data(self, value):
         if self.script is not None:
@@ -251,7 +252,10 @@ def detail(url, title, source, on_progress=None):
         if post.get("description")
         else doc.description_text()
     )
-    location = post.get("jobLocation", "")
+    place = workplace.extract(url, post.get("title") or title, desc, post.get("jobLocation"),
+                              page=doc.description_text(), structured_mode=post.get("jobLocationType"))
+    if (urlsplit(url).hostname or "") == "careers.n-ix.com" and not organization:
+        organization = "N-iX"
     return dict(
         title=post.get("title") or title,
         company=organization.get("name", "")
@@ -259,10 +263,9 @@ def detail(url, title, source, on_progress=None):
         else str(organization),
         url=canonical(url),
         source=source,
-        description=desc[:24000],
-        location=json.dumps(location, ensure_ascii=False)
-        if location
-        else "See posting",
+        description=place["description"][:24000],
+        location=place["location"],
+        work_mode=place["work_mode"],
         published_at=normalize_date(post.get("datePosted")),
         expires_at=normalize_date(post.get("validThrough")),
     )
@@ -343,9 +346,11 @@ def public_feed(source):
                 url=canonical(url),
                 source=source["name"],
                 description=description[:24000],
-                location=location
-                if isinstance(location, str)
-                else json.dumps(location),
+                location=workplace.city_label(location),
+                work_mode=workplace.extract(url, item["title"], description, location, structured_mode=(
+                    item.get("workplaceType") or item.get("workplace_type")
+                    or ("remote" if item.get("isRemote") is True else "")
+                ))["work_mode"],
                 published_at=normalize_date(
                     item.get("publishedAt") or item.get("published_on")
                 ),
@@ -407,7 +412,7 @@ def put(job):
         ):
             return False
         cur = db.execute(
-            "INSERT OR IGNORE INTO jobs (id,title,company,url,source,description,location,created,published_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR IGNORE INTO jobs (id,title,company,url,source,description,location,created,published_at,expires_at,work_mode) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (
                 key,
                 job["title"],
@@ -419,6 +424,7 @@ def put(job):
                 datetime.now(timezone.utc).isoformat(),
                 normalize_date(job.get("published_at")),
                 normalize_date(job.get("expires_at")),
+                job.get("work_mode", ""),
             ),
         )
         return cur.rowcount > 0
@@ -504,21 +510,21 @@ class Runner:
         self.state["message"] = message
         self.state["events"] = (self.state["events"] + [message])[-80:]
 
-    def start(self, drafts=True):
+    def start(self, drafts=True, search_profile=None):
         if not self.lock.acquire(blocking=False):
             return False
         self.stop.clear()
         self.state["running"] = True
-        threading.Thread(target=self.run, args=(drafts,), daemon=True).start()
+        threading.Thread(target=self.run, args=(drafts, search_profile), daemon=True).start()
         return True
 
-    def draft_new(self, cfg):
+    def draft_new(self, cfg, search_profile=None):
         from .prescore import deferral_reason, scoring_inputs
 
         inputs = None
         if cfg["prescore_filter"]:
             try:
-                inputs, notes = scoring_inputs(cfg, enable_gate=True)
+                inputs, notes = scoring_inputs(cfg, enable_gate=True, cv_path=search_profile['cv_path'] if search_profile else None)
                 if notes:
                     inputs = None
                     self.log("Career-Ops: incomplete profile; proceeding with all candidates")
@@ -529,10 +535,14 @@ class Runner:
         # Snapshot IDs only. A deferred entry must not consume a letter slot
         # or prevent older eligible jobs from being reached on the next run.
         with connect() as db:
-            ids = [r[0] for r in db.execute(
-                f"SELECT id FROM jobs WHERE {eligible} ORDER BY {NEWEST_ORDER}, id LIMIT ?",
-                (-1 if inputs is not None else cfg["limit"],),
-            )]
+            if search_profile:
+                from .filter_review import matching_jobs
+                ids = [j["id"] for j in matching_jobs(db, search_profile) if j["status"] == "new"]
+            else:
+                ids = [r[0] for r in db.execute(
+                    f"SELECT id FROM jobs WHERE {eligible} ORDER BY {NEWEST_ORDER}, id LIMIT ?",
+                    (-1 if inputs is not None else cfg["limit"],),
+                )]
         generated = 0
         deferred = 0
         for job_id in ids:
@@ -571,9 +581,13 @@ class Runner:
         if deferred:
             self.log(f"Career-Ops: deferred {deferred} bulk letters")
 
-    def run(self, drafts):
+    def run(self, drafts, search_profile=None):
         try:
             cfg = settings()
+            if search_profile:
+                cfg = {**cfg, "keywords": search_profile["keywords"] or cfg["keywords"],
+                       "profile": search_profile["profile"], "prescore_roles": search_profile["prescore_roles"],
+                       "prescore_annual_pln": search_profile["prescore_annual_pln"]}
             words = [s.strip().lower() for s in cfg["keywords"].split(",") if s.strip()]
             excluded = [
                 s.strip().lower() for s in cfg["exclude"].split(",") if s.strip()
@@ -658,7 +672,10 @@ class Runner:
                         source["name"] + ": " + type(exc).__name__ + " — source skipped"
                     )
             if drafts:
-                self.draft_new(cfg)
+                if search_profile is None:
+                    self.draft_new(cfg)
+                else:
+                    self.draft_new(cfg, search_profile=search_profile)
             self.log(
                 "Stopped" if self.stop.is_set() else "Run complete — review your drafts"
             )

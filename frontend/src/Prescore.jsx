@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { post } from "./studio";
 import { Button } from "./ui";
 
@@ -12,26 +12,25 @@ const notes = {
   missing_target_roles: "Укажите целевые должности в настройках.",
 };
 
-export default function Prescore({ jobId }) {
+export default function Prescore({ jobId, owner }) {
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
-  async function calculate() {
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    let active = true;
     setPending(true);
     setError("");
-    try {
-      setResult(await post("prescore", { id: jobId }));
-    } catch (err) {
-      setResult(null);
-      setError(err.message);
-    } finally {
-      setPending(false);
-    }
-  }
+    post("prescore", { id: jobId, owner })
+      .then(data => { if (active) setResult(data); })
+      .catch(err => { if (active) { setResult(null); setError(err.message); } })
+      .finally(() => { if (active) setPending(false); });
+    return () => { active = false; };
+  }, [jobId, owner, refresh]);
   return (
     <section aria-label="Предварительная оценка Career-Ops">
-      <Button icon="briefcase" disabled={pending} onClick={calculate}>
-        {pending ? "Считаю…" : "Оценить в Career-Ops"}
+      <Button icon="briefcase" disabled={pending} onClick={() => setRefresh(n => n + 1)}>
+        {pending ? "Считаю…" : "Обновить оценку Career-Ops"}
       </Button>
       <div aria-live="polite">
         {error && <p>{error}</p>}

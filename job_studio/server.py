@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import read_api
+from . import filter_review, read_api, resume
 from .applications import (
     ApplicationRunner,
     applicant,
@@ -28,7 +28,6 @@ from .core import (
     settings,
 )
 from .parse_plus import ParsePlus
-from .prescore import score_vacancy
 
 STATIC = Path(__file__).with_name("static")
 TOKEN = secrets.token_urlsafe(32)
@@ -117,7 +116,21 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(payload)
             except ValueError as exc:
                 self.reply({"error": str(exc)}, 400)
-        elif self.path == "/api/state":
+        elif urlsplit(self.path).path == "/api/state":
+            query = parse_qs(urlsplit(self.path).query)
+            workspace = {}
+            if "owner" in query:
+                if self.headers.get("X-Studio-Token") != TOKEN:
+                    return self.reply({"error":"Forbidden"},403)
+                try:
+                    owner = int(query["owner"][0])
+                    cfg = filter_review.profile(owner)
+                    with connect() as db:
+                        profiles = [dict(r) for r in db.execute("SELECT id,name FROM review_profiles ORDER BY id")]
+                        matches = [j["id"] for j in filter_review.matching_jobs(db,cfg)]
+                    workspace = {"search": {"owner": owner, "config": cfg, "profiles": profiles, "ids": matches}}
+                except ValueError as exc:
+                    return self.reply({"error":str(exc)},400)
             with connect() as db:
                 jobs = [
                     dict(row)
@@ -125,6 +138,7 @@ class Handler(BaseHTTPRequestHandler):
                 ]
             self.reply(
                 {
+                    **workspace,
                     "jobs": jobs,
                     "settings": settings(),
                     "run": RUNNER.state,
@@ -153,8 +167,36 @@ class Handler(BaseHTTPRequestHandler):
                 save_settings(value)
             elif self.path == "/api/applicant":
                 save_applicant(value)
+            elif self.path == "/api/review/state":
+                return self.reply(filter_review.state(value.get("owner", 1), value.get("batch")))
+            elif self.path == "/api/review/start":
+                return self.reply(filter_review.start(value.get("owner", 1), value.get("next_after")))
+            elif self.path == "/api/review/label":
+                return self.reply(filter_review.label(value.get("id"), value.get("choice"), value.get("owner", 1)))
+            elif self.path == "/api/review/profile":
+                return self.reply(filter_review.save_profile(value.get("owner", 1), value.get("config"),
+                                                             create=value.get("create") is True))
+            elif self.path == "/api/profiles":
+                filter_review.profile()
+                with connect() as db:
+                    return self.reply({"profiles":[dict(r) for r in db.execute("SELECT id,name FROM review_profiles ORDER BY id")]})
+            elif self.path == "/api/search":
+                return self.reply(filter_review.search(value.get("owner",1), value.get("offset",0), value.get("limit",20)))
             elif self.path == "/api/prescore":
-                return self.reply(score_vacancy(value["id"]))
+                return self.reply(resume.advisory(value.get("owner",1), value["id"]))
+            elif self.path.startswith("/api/cv/"):
+                owner, job_id = value.get("owner",1), value.get("job_id","")
+                if self.path == "/api/cv/read":
+                    return self.reply(resume.read(owner,job_id))
+                if self.path == "/api/cv/save":
+                    return self.reply(resume.save(owner,job_id,value.get("text"),value.get("revision")))
+                if self.path == "/api/cv/preview":
+                    return self.reply(resume.preview(owner,job_id,value.get("text","")))
+                if self.path == "/api/cv/guidance":
+                    return self.reply(resume.guidance(owner,job_id))
+                if self.path == "/api/cv/export":
+                    return self.reply(resume.export(owner,job_id,download=value.get("download") is True))
+                return self.reply({"error":"Not found"},404)
             elif self.path == "/api/apply":
                 APPLICATIONS.start(value["id"])
             elif self.path == "/api/apply/resume":
@@ -197,11 +239,15 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Enter a key")
                 keyring.set_password("UpWorkAITool", "INFERCOM_API_KEY", key)
             elif self.path == "/api/run":
-                if value.get("drafts", True) and not settings()["profile"].strip():
+                owner = value.get("owner")
+                search_profile = filter_review.profile(owner) if owner is not None else None
+                if owner not in (1, None) and value.get("drafts", True):
+                    raise ValueError("Автоматические письма используют основной профиль отклика.")
+                if value.get("drafts", True) and not (search_profile or settings())["profile"].strip():
                     raise ValueError(
                         "Save your verified profile before generating letters"
                     )
-                if not RUNNER.start(value.get("drafts", True)):
+                if not RUNNER.start(value.get("drafts", True), search_profile):
                     return self.reply({"error": "A run is already active"}, 409)
             elif self.path == "/api/stop":
                 RUNNER.stop.set()

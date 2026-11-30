@@ -22,14 +22,27 @@ def deferral_reason(job, inputs):
     """Return a short explanation only when the bulk draft should be deferred."""
     if TRAINING_TITLE.search(job["title"]):
         return None
-    result = score_job(job, inputs)
+    return scored_deferral(job, score_job(job, inputs))
+
+
+def scored_deferral(job, result):
+    if TRAINING_TITLE.search(job["title"]):
+        return None
     if result["verdict"] == "skip" and not result["signals"]["requirements"]["unknown"]:
         signal = result["signals"]["requirements"]
         return f"{result['score']}/5; {signal['evidence']}"
     return None
 
 
-def score_vacancy(job_id):
+def read_pdf_text(cv_path):
+    from pypdf import PdfReader
+    if Path(cv_path).suffix.lower() != ".pdf":
+        raise ValueError("Unsupported CV type")
+    with open(cv_path, "rb") as stream:
+        return "\n".join(page.extract_text() or "" for page in PdfReader(stream).pages[:10])
+
+
+def score_vacancy(job_id, cfg=None, saved_cv=""):
     with core.connect() as db:
         job = db.execute(
             "SELECT title, company, description FROM jobs WHERE id = ?", (job_id,)
@@ -37,13 +50,16 @@ def score_vacancy(job_id):
     if job is None:
         raise ValueError("Vacancy not found")
 
-    inputs, notes = scoring_inputs(core.settings())
+    inputs, notes = scoring_inputs(cfg or core.settings(), cv_path="" if saved_cv else cfg["cv_path"] if cfg else None)
+    if saved_cv:
+        inputs["cvText"] = (inputs["cvText"] + "\n" + saved_cv)[:56000]
+        notes = [note for note in notes if note != "missing_experience"]
     result = score_job(job, inputs)
     return {"job_id": job_id, "mode": "advisory", "score": result["score"],
             "signals": result["signals"], "notes": notes}
 
 
-def scoring_inputs(cfg, *, enable_gate=False):
+def scoring_inputs(cfg, *, enable_gate=False, cv_path=None):
     """Read one profile snapshot, including at most one PDF read per bulk run."""
     roles = [role.strip() for role in cfg["prescore_roles"].split(",") if role.strip()]
     profile = {"target_roles": {"primary": roles}}
@@ -53,17 +69,12 @@ def scoring_inputs(cfg, *, enable_gate=False):
         profile["compensation"] = {"minimum": cfg["prescore_annual_pln"], "currency": "PLN"}
 
     cv_text = cfg["profile"][:16000]
-    cv_path = applicant().get("cv_path")
+    if cv_path is None:
+        cv_path = applicant().get("cv_path")
     notes = []
     if cv_path:
         try:
-            from pypdf import PdfReader
-
-            if Path(cv_path).suffix.lower() != ".pdf":
-                raise ValueError("Unsupported CV type")
-            with open(cv_path, "rb") as stream:
-                pdf = PdfReader(stream)
-                extracted = "\n".join(page.extract_text() or "" for page in pdf.pages[:10])
+            extracted = read_pdf_text(cv_path)
             if extracted.strip():
                 cv_text += "\n" + extracted[:16000]
             else:

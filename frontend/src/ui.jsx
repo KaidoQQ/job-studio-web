@@ -21,6 +21,18 @@ export function Field({ label, children }) {
     </label>
   );
 }
+export function workplace(job) {
+  const modes = { office: "В офисе", hybrid: "Гибрид", remote: "Удалённо", office_remote: "Офис или удалённо" };
+  let city = job.location;
+  if (city?.startsWith("{") || city?.startsWith("[")) {
+    try {
+      const places = [JSON.parse(city)].flat();
+      city = places.map(p => [p?.address?.addressLocality, p?.address?.addressCountry].filter(x => typeof x === "string").join(", ")).filter(Boolean).join(" / ");
+    } catch { city = ""; }
+  }
+  return [city && city !== "See posting" ? city : "Город не указан", modes[job.work_mode] || "Формат не указан"].join(" · ");
+}
+
 export const statuses = {
   new: "Новое",
   draft: "Черновик",

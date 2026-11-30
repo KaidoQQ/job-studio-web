@@ -173,6 +173,9 @@ export default function Settings({ state, act, busy, collect }) {
       >
         Только собрать, без AI
       </Button>
+      {state.search.owner === 1 && <Button disabled={busy || state.run.running} onClick={() => collect(true)}>
+        Собрать и подготовить письма по профилю
+      </Button>}
     </section>
   );
 }
