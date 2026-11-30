@@ -88,6 +88,12 @@ export default function Settings({ state, act, busy, collect }) {
       </div>
       <div className="panel">
         <h2>Твой профиль</h2>
+        <Field label="Целевые должности для Career-Ops (через запятую)">
+          <input placeholder="Python Developer, ML Engineer" {...field("prescore_roles")} />
+        </Field>
+        <Field label="Минимальная годовая зарплата для Career-Ops (PLN, необязательно)">
+          <input type="number" min="1" step="1" {...field("prescore_annual_pln")} />
+        </Field>
         <Field label="Подтверждённый опыт для генерации писем">
           <textarea rows="9" {...field("profile")} />
         </Field>

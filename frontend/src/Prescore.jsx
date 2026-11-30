@@ -1,0 +1,53 @@
+import React, { useState } from "react";
+import { post } from "./studio";
+import { Button } from "./ui";
+
+const labels = {
+  title: "Должность", requirements: "Обязательные навыки",
+  domain: "Профессиональная область", comp: "Зарплата",
+};
+const notes = {
+  cv_unreadable: "Не удалось извлечь текст из PDF.",
+  missing_experience: "Добавьте подтверждённый опыт или текстовое CV в настройках.",
+  missing_target_roles: "Укажите целевые должности в настройках.",
+};
+
+export default function Prescore({ jobId }) {
+  const [pending, setPending] = useState(false);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState("");
+  async function calculate() {
+    setPending(true);
+    setError("");
+    try {
+      setResult(await post("prescore", { id: jobId }));
+    } catch (err) {
+      setResult(null);
+      setError(err.message);
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <section aria-label="Предварительная оценка Career-Ops">
+      <Button icon="briefcase" disabled={pending} onClick={calculate}>
+        {pending ? "Считаю…" : "Оценить в Career-Ops"}
+      </Button>
+      <div aria-live="polite">
+        {error && <p>{error}</p>}
+        {result && <>
+          <h3>Предварительная оценка · {result.score} / 5</h3>
+          <ul>
+            {Object.entries(result.signals).map(([key, signal]) => (
+              <li key={key}>
+                <strong>{labels[key]}</strong> · {signal.unknown ? "мало данных" : signal.score + " / 5"}
+                <div className="muted">{signal.evidence}</div>
+              </li>
+            ))}
+          </ul>
+          {result.notes.map(note => <p key={note}>{notes[note]}</p>)}
+        </>}
+      </div>
+    </section>
+  );
+}

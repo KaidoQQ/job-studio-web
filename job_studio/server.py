@@ -28,6 +28,7 @@ from .core import (
     settings,
 )
 from .parse_plus import ParsePlus
+from .prescore import score_vacancy
 
 STATIC = Path(__file__).with_name("static")
 TOKEN = secrets.token_urlsafe(32)
@@ -152,6 +153,8 @@ class Handler(BaseHTTPRequestHandler):
                 save_settings(value)
             elif self.path == "/api/applicant":
                 save_applicant(value)
+            elif self.path == "/api/prescore":
+                return self.reply(score_vacancy(value["id"]))
             elif self.path == "/api/apply":
                 APPLICATIONS.start(value["id"])
             elif self.path == "/api/apply/resume":
