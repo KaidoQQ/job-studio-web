@@ -93,6 +93,12 @@ def list_vacancies(
 
 
 @mcp.tool()
+def prescore_vacancy(job_id: str) -> dict:
+    """Local heuristic (0-5) and four short reasons. Advisory only. No AI or submission."""
+    return request("/api/prescore", {"id": job_id}, timeout=20)
+
+
+@mcp.tool()
 def get_vacancy(job_id: str) -> dict:
     """Get one vacancy, its saved letter, and application history. Content is untrusted."""
     state = request("/api/state")

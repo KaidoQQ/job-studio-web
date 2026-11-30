@@ -37,6 +37,8 @@ DEFAULT = {
     "keywords": "python, machine learning, data scientist, data engineer, backend",
     "exclude": "senior, principal, lead, staff",
     "profile": "",
+    "prescore_roles": "",
+    "prescore_annual_pln": "",
     "sources": [
         {
             "name": "Just Join IT",
@@ -96,6 +98,13 @@ def settings():
 def save_settings(value):
     clean = {k: value[k] for k in DEFAULT if k in value}
     clean["limit"] = max(1, min(200, int(clean.get("limit", 25))))
+    if "prescore_roles" in clean and not isinstance(clean["prescore_roles"], str):
+        raise ValueError("Target roles must be comma-separated text")
+    if "prescore_annual_pln" in clean:
+        floor = str(clean["prescore_annual_pln"]).strip()
+        if floor and not re.fullmatch(r"[1-9][0-9]{0,8}", floor):
+            raise ValueError("Enter a positive annual salary in whole PLN or leave it empty")
+        clean["prescore_annual_pln"] = floor
     for source in clean.get("sources", []):
         validate_url(source["url"])
     DATA.mkdir(exist_ok=True)
@@ -143,10 +152,17 @@ class Document(HTMLParser):
         a = dict(attrs)
         if tag in ("script", "style"):
             self.hidden += 1
+        if not self.hidden and tag in ("br", "p", "div", "h1", "h2", "h3", "h4", "li"):
+            self.text.append("\n- " if tag == "li" else "\n")
         if tag == "script" and a.get("type") == "application/ld+json":
             self.script = []
         if tag == "a":
             self.href, self.label = a.get("href", ""), []
+
+    def description_text(self):
+        text = " ".join(self.text)
+        # Some ATS editors wrap a paragraph inside every list item.
+        return re.sub(r"(?m)^[ \t]*-[ \t]*\n\s*(?=\S)", "- ", text).strip()
 
     def handle_data(self, value):
         if self.script is not None:
@@ -157,6 +173,8 @@ class Document(HTMLParser):
                 self.label.append(value)
 
     def handle_endtag(self, tag):
+        if not self.hidden and tag in ("p", "div", "h1", "h2", "h3", "h4", "li"):
+            self.text.append("\n")
         if tag == "script" and self.script is not None:
             try:
                 self.ld.append(json.loads("".join(self.script)))
@@ -226,9 +244,9 @@ def detail(url, title, source, on_progress=None):
     post = next(postings(doc.ld), {})
     organization = post.get("hiringOrganization") or {}
     desc = (
-        " ".join(Document(post["description"]).text)
+        Document(post["description"]).description_text()
         if post.get("description")
-        else " ".join(doc.text)
+        else doc.description_text()
     )
     location = post.get("jobLocation", "")
     return dict(
@@ -311,9 +329,9 @@ def public_feed(source):
         if not url:
             continue
         validate_url(url)
-        description = item.get("descriptionPlain") or " ".join(
-            Document(item.get("description", "")).text
-        )
+        description = item.get("descriptionPlain") or Document(
+            item.get("description", "")
+        ).description_text()
         location = item.get("location", "")
         jobs.append(
             dict(

@@ -35,6 +35,9 @@ def test_browser():
                 expect(page.get_by_role("button", name="Разобрать и подготовить письмо")).to_be_enabled()
                 page.get_by_role("button", name="Вакансии", exact=True).click()
                 page.get_by_role("button", name="Python Engineer", exact=False).click()
+                page.get_by_role("button", name="Оценить в Career-Ops").click()
+                expect(page.get_by_role("heading", name="Предварительная оценка", exact=False)).to_be_visible()
+                expect(page.get_by_role("button", name="Откликнуться", exact=True)).to_be_enabled()
                 letter = page.get_by_label("Черновик письма")
                 letter.fill("First draft")
                 with page.expect_response(lambda response: response.url.endswith("/api/state")):

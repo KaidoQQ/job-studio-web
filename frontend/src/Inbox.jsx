@@ -1,6 +1,7 @@
 import React from "react";
 import { Button, Icon, published, statuses } from "./ui";
 import { post } from "./studio";
+import Prescore from "./Prescore";
 export default function Inbox({
   state,
   selected,
@@ -143,6 +144,7 @@ function Detail({ job, state, edit, setEdit, act, busy }) {
       <p className="muted">
         {job.company} · {job.location}
       </p>
+      <Prescore key={job.id} jobId={job.id} />
       {job.error && <p>{job.error}</p>}
       <textarea
         aria-label="Черновик письма"
