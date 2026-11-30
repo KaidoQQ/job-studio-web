@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import Inbox from "./Inbox";
+import FilterReview from "./FilterReview";
 import Settings from "./Settings";
 import ParsePlus from "./ParsePlus";
 import Application from "./Application";
@@ -9,6 +10,7 @@ import { post, useStudio } from "./studio";
 
 const pages = [
   ["inbox", "briefcase", "Вакансии"],
+  ["review", "check", "Проверка фильтра"],
   ["parseplus", "plus", "Parse plus"],
   ["settings", "settings", "Настройки"],
   ["activity", "activity", "Активность"],
@@ -16,7 +18,7 @@ const pages = [
 const defaults = { query: "", status: "", days: "" };
 function App() {
   const { state, offline, notice, act, busy } = useStudio();
-  const [page, setPage] = useState("inbox"),
+  const [page, setPage] = useState(window.location.hash === "#review" ? "review" : "inbox"),
     [selected, setSelected] = useState(null),
     [edit, setEdit] = useState(null),
     [filters, setFilters] = useState(defaults);
@@ -136,6 +138,7 @@ function App() {
             <div hidden={page !== "settings"}>
               <Settings {...{ state, act, busy, collect }} />
             </div>
+            {page === "review" && <FilterReview />}
             {page === "activity" && (
               <section className="section panel">
                 <h2>Журнал запуска</h2>

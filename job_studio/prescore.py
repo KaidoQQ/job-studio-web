@@ -22,7 +22,12 @@ def deferral_reason(job, inputs):
     """Return a short explanation only when the bulk draft should be deferred."""
     if TRAINING_TITLE.search(job["title"]):
         return None
-    result = score_job(job, inputs)
+    return scored_deferral(job, score_job(job, inputs))
+
+
+def scored_deferral(job, result):
+    if TRAINING_TITLE.search(job["title"]):
+        return None
     if result["verdict"] == "skip" and not result["signals"]["requirements"]["unknown"]:
         signal = result["signals"]["requirements"]
         return f"{result['score']}/5; {signal['evidence']}"

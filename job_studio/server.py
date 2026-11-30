@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import read_api
+from . import filter_review, read_api
 from .applications import (
     ApplicationRunner,
     applicant,
@@ -153,6 +153,12 @@ class Handler(BaseHTTPRequestHandler):
                 save_settings(value)
             elif self.path == "/api/applicant":
                 save_applicant(value)
+            elif self.path == "/api/review/state":
+                return self.reply(filter_review.state())
+            elif self.path == "/api/review/start":
+                return self.reply(filter_review.start())
+            elif self.path == "/api/review/label":
+                return self.reply(filter_review.label(value.get("id"), value.get("choice")))
             elif self.path == "/api/prescore":
                 return self.reply(score_vacancy(value["id"]))
             elif self.path == "/api/apply":
