@@ -138,7 +138,7 @@ def matching_jobs(db, cfg, *, owner=None):
         extra += " AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id=jobs.id)"
     rows = db.execute(f"""SELECT id,title,company,url,location,work_mode,published_at,created,status,source
         FROM jobs WHERE status IN ('new','draft','reviewed')
-        AND (COALESCE(expires_at,'')='' OR julianday(expires_at)>julianday('now'))
+        AND {core.OPEN_DEADLINE}
         AND {date} BETWEEN julianday('now',?) AND julianday('now') {extra}
         ORDER BY {date} DESC, id""", params)
     words = [w.strip().casefold() for w in cfg["keywords"].split(",") if w.strip()]

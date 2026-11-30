@@ -1,9 +1,66 @@
 """Portal-specific navigation. Only semantic, visible controls are clicked."""
 
 import re
+import time
 from urllib.parse import urlsplit
 
 FORM = """() => [...document.querySelectorAll('form,[role="dialog"],[aria-modal="true"],dialog[open]')].some(e => e.getClientRects().length && (e.querySelector('input[type="file"]') || (e.querySelector('input[type="email"]') && [...e.querySelectorAll('input')].some(i=>/name|imię|nazwisko/i.test(i.name+' '+i.id+' '+i.placeholder)))))"""
+
+
+class CVUploadError(ValueError):
+    """The browser or the site rejected the CV before submission."""
+
+
+def attach_cv(page, element, path):
+    pending, failures = set(), []
+
+    def started(request):
+        if request.method in ("POST", "PUT", "PATCH") and re.search(
+            r"(?:upload|attachment|document|resume|/files?\b|/cv\b)", urlsplit(request.url).path, re.I
+        ):
+            pending.add(request)
+
+    def responded(response):
+        if response.request in pending and response.status >= 400:
+            failures.append(f"HTTP {response.status}")
+
+    def failed(request):
+        if request in pending:
+            failures.append(request.failure or "upload connection failed")
+            pending.discard(request)
+
+    def finished(request):
+        pending.discard(request)
+
+    listeners = (("request", started), ("response", responded),
+                 ("requestfinished", finished), ("requestfailed", failed))
+    for event, callback in listeners:
+        page.on(event, callback)
+    try:
+        element.set_input_files(path)
+        # Dispatch change handlers and let same-action upload requests start.
+        page.wait_for_timeout(200)
+        deadline = time.monotonic() + 15
+        while pending and not failures and time.monotonic() < deadline:
+            page.wait_for_timeout(100)
+        if failures or pending:
+            raise CVUploadError("CV upload failed: " + (failures[0] if failures else "upload timed out"))
+        # Some widgets replace the input with a filename after a successful upload.
+        if hasattr(element, "count") and not element.count():
+            return
+        reason = element.evaluate("""el => el.validationMessage ||
+            (el.getAttribute('aria-invalid') === 'true' &&
+             (document.getElementById(el.getAttribute('aria-errormessage'))?.textContent ||
+              'site marked the attachment invalid')) || ''""")
+        if reason:
+            raise CVUploadError("CV upload rejected: " + reason.strip()[:200])
+    except CVUploadError:
+        raise
+    except Exception as exc:
+        raise CVUploadError("CV upload failed: " + type(exc).__name__) from exc
+    finally:
+        for event, callback in listeners:
+            page.remove_listener(event, callback)
 
 
 class PortalBot:

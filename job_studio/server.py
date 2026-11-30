@@ -14,6 +14,7 @@ from .applications import (
     applicant,
     application_events,
     application_history,
+    recover_interrupted_submissions,
     record,
     save_applicant,
 )
@@ -283,6 +284,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def serve():
+    recover_interrupted_submissions()
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     url = f"http://127.0.0.1:{server.server_port}"
     DATA.mkdir(exist_ok=True)

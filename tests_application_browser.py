@@ -1,0 +1,173 @@
+"""Offline application workflow regressions. Every browser request is intercepted."""
+import os
+import tempfile
+import time
+import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from unittest.mock import patch
+
+from playwright.sync_api import sync_playwright
+
+from job_studio import applications as apps, core, read_api
+from job_studio.browser.session import BaseParserPW
+
+
+class ApplicationBrowserTests(unittest.TestCase):
+    url = "https://fixture.traffit.com/public/job/test"
+    form = """<form method=post action="/receipt"><label>Email<input type=email required></label>
+        <label>CV<input type=file required></label><button>Submit application</button></form>"""
+
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        folder = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        stack.enter_context(patch.object(core, "DATA", folder))
+        stack.enter_context(patch.object(apps, "CONFIRMATION_SECONDS", 1))
+        self.posts = 0
+        self.drop = False
+        cv = folder / "test.pdf"
+        cv.write_bytes(b"%PDF-1.4 fixture")
+        apps.save_applicant(dict(first_name="Test", last_name="Candidate",
+                                 cv_path=str(cv), email="fixture@example.invalid"))
+        def setup(driver):
+            driver.playwright_instance = sync_playwright().start()
+            driver.browser = driver.playwright_instance.chromium.launch(channel=os.getenv("STUDIO_TEST_BROWSER"))
+            context = driver.browser.new_context(service_workers="block")
+            context.route("**/*", self.route)
+            driver.page = context.new_page()
+        stack.enter_context(patch.object(BaseParserPW, "_setup_driver", setup))
+        self.runner = apps.ApplicationRunner()
+        self.addCleanup(self.stop)
+
+    def stop(self):
+        self.runner.cancel.set()
+        if self.runner.lock.acquire(timeout=15):
+            self.runner.lock.release()
+
+    def route(self, route):
+        if route.request.url == self.url and route.request.method == "GET":
+            route.fulfill(content_type="text/html", body=self.form)
+        elif route.request.url.endswith("/thank-you"):
+            self.posts += 1
+            route.fulfill(status=503, content_type="text/html", body="Service unavailable")
+        elif route.request.url.endswith("/attachments"):
+            route.fulfill(status=413, body="File too large")
+        elif route.request.url.endswith("/receipt") and route.request.method == "POST":
+            self.posts += 1
+            self.payload = route.request.post_data
+            if self.drop:
+                route.abort()
+            else:
+                route.fulfill(content_type="text/html", body="<h1>Thank you for applying!</h1>")
+        else:
+            route.abort()
+
+    def start(self):
+        core.put(dict(url=self.url, title="Engineer", company="Fixture", source="Test",
+                      location="", description=""))
+        with core.connect() as db:
+            self.job_id = db.execute("SELECT id FROM jobs").fetchone()[0]
+            db.execute("UPDATE jobs SET draft='Test letter', status='draft'")
+        self.runner.start(self.job_id)
+
+    def finish(self):
+        self.assertTrue(self.runner.lock.acquire(timeout=25), self.runner.state)
+        self.runner.lock.release()
+        return apps.application_events()
+
+    def test_justjoin_modal_records_manual_step_then_submits(self):
+        self.url = "https://justjoin.it/job-offer/fixture"
+        self.form = """<input aria-label="Email" id="background">
+          <button onclick="document.querySelector('dialog').showModal()">Apply</button>
+          <dialog><h2>You apply for</h2><form action="/receipt" method="post">
+          <label>First and last name*<input name="name" required></label>
+          <label>Email*<input name="email" type="email" required></label>
+          <label>Add document<input name="cv" type="file" hidden required></label>
+          <div><label><input type="checkbox" role="switch" onchange="message.hidden=!this.checked">
+          <span>Attach a message for the employer</span></label></div>
+          <label id="message" hidden>Introduce yourself (LinkedIn/Github links)<textarea name="letter"></textarea></label>
+          <label><input name="consent" type="checkbox" required>Fixture recruitment consent</label>
+          <label><input name="marketing" type="checkbox">Marketing</label>
+          <button>Apply</button></form></dialog>"""
+        apps.save_applicant(dict(github="https://example.invalid/profile"))
+        self.start()
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and not self.runner.state["waiting"]:
+            time.sleep(.05)
+        events = apps.application_events()
+        self.assertTrue(self.runner.state["waiting"], events)
+        self.assertEqual(self.posts, 0)
+        self.assertEqual(events[-1]["state"], "needs_input")
+        self.assertIn("Fixture recruitment consent", events[-1]["message"])
+        question, = self.runner.state["questions"]
+        self.runner.accept_answers(self.job_id, {question["id"]: True})
+        self.assertEqual(self.finish()[-1]["state"], "submitted")
+        from urllib.parse import parse_qs
+        self.assertEqual(parse_qs(self.payload), dict(name=["Test Candidate"], email=["fixture@example.invalid"],
+                         cv=["test.pdf"], letter=["Test letter\r\nhttps://example.invalid/profile"],
+                         consent=["on"]))
+
+    def test_cv_refused_before_submit(self):
+        self.form = self.form.replace("type=file", """type=file onchange="this.setCustomValidity('PDF too large')" """)
+        self.start()
+        event = self.finish()[-1]
+        self.assertEqual(event["state"], "failed")
+        self.assertIn("CV upload rejected: PDF too large", event["message"])
+        self.assertEqual(self.posts, 0)
+        apps.create_attempt(self.job_id)  # safe to retry
+
+    def test_upload_service_rejects_file(self):
+        self.form = self.form.replace("type=file",
+            """type=file onchange="fetch('/attachments', {method:'POST', body:this.files[0]})" """)
+        self.start()
+        event = self.finish()[-1]
+        self.assertEqual(event["state"], "failed")
+        self.assertIn("CV upload failed: HTTP 413", event["message"])
+        self.assertEqual(self.posts, 0)
+
+    def test_failed_thank_you_page_does_not_confirm(self):
+        self.form = self.form.replace("/receipt", "/thank-you")
+        self.start()
+        self.assertEqual(self.finish()[-1]["state"], "uncertain")
+        self.assertEqual(self.posts, 1)
+
+    def test_network_loss_after_apply(self):
+        self.drop = True
+        self.start()
+        events = self.finish()
+        self.assertEqual(events[-1]["state"], "uncertain")
+        self.assertIn("submitting", [e["state"] for e in events])
+        self.assertEqual(self.posts, 1)
+        with self.assertRaisesRegex(ValueError, "No repeat"):
+            apps.ApplicationRunner().start(self.job_id)
+        self.assertEqual(self.posts, 1)
+
+    def test_restart_during_confirmation_requires_verification(self):
+        core.put(dict(url=self.url, title="Engineer", company="Fixture", source="Test",
+                      location="", description=""))
+        with core.connect() as db:
+            job_id = db.execute("SELECT id FROM jobs").fetchone()[0]
+            db.execute("UPDATE jobs SET draft='Test letter'")
+        apps.create_attempt(job_id)
+        apps.record(job_id, "awaiting_confirmation", "Apply clicked", self.url)
+        apps.recover_interrupted_submissions()
+        self.assertEqual(apps.application_events()[-1]["state"], "uncertain")
+        with self.assertRaisesRegex(ValueError, "No repeat"):
+            apps.create_attempt(job_id)
+
+    def test_confirmation_survives_restart(self):
+        self.start()
+        events = self.finish()
+        self.assertEqual([e["state"] for e in events][-3:],
+                         ["submitting", "awaiting_confirmation", "submitted"])
+        apps.recover_interrupted_submissions()
+        status = read_api.status({"running": False, "message": ""}, apps.ApplicationRunner().state, {})
+        self.assertEqual(status["application"]["outcome"], "submitted")
+        with self.assertRaisesRegex(ValueError, "No repeat"):
+            apps.ApplicationRunner().start(self.job_id)
+        self.assertEqual(self.posts, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

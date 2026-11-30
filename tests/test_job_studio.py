@@ -37,7 +37,7 @@ class JobStudioTests(unittest.TestCase):
         with core.connect() as db:
             db.execute("UPDATE jobs SET draft='Edited', status='reviewed'")
         self.assertFalse(
-            core.put({**job, "url": "https://justjoin.it/job-offer/other-city"})
+            core.put({**job, "url": "https://justjoin.it/job-offer/test?ref=two"})
         )
         with core.connect() as db:
             row = db.execute("SELECT * FROM jobs").fetchone()
