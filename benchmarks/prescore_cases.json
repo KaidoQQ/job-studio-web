@@ -1,0 +1,170 @@
+[
+  {
+    "id": "python-api",
+    "title": "Python Developer",
+    "description": "Requirements:\n- Python\n- FastAPI\n- PostgreSQL",
+    "wants_letter": true,
+    "reason": "Direct API and database fit."
+  },
+  {
+    "id": "pl-backend",
+    "title": "Backend Developer",
+    "description": "Nasze wymagania:\n- Python\n- SQL\nMile widziane:\n- Kubernetes",
+    "wants_letter": true,
+    "reason": "Required backend stack is documented."
+  },
+  {
+    "id": "ml-analytics",
+    "title": "Junior ML Engineer",
+    "description": "Requirements:\n- Python\n- Pandas\n- Scikit-learn",
+    "wants_letter": true,
+    "reason": "Classical ML portfolio matches."
+  },
+  {
+    "id": "analytics",
+    "title": "Data Analyst",
+    "description": "Wymagania:\n- SQL\n- Pandas",
+    "wants_letter": true,
+    "reason": "Adjacent analytics role with covered requirements."
+  },
+  {
+    "id": "adjacent-title",
+    "title": "Research Assistant",
+    "description": "Requirements:\n- Python\n- SQL\nWorking mode discussed during the interview.",
+    "wants_letter": true,
+    "reason": "Python research role despite atypical title."
+  },
+  {
+    "id": "sparse",
+    "title": "Junior Python Developer",
+    "description": "Our team builds APIs. Work arrangements by agreement.",
+    "wants_letter": true,
+    "reason": "Potential fit worth reviewing despite sparse description."
+  },
+  {
+    "id": "bilingual",
+    "title": "Programista Python",
+    "description": "Czego oczekujemy?\n- Python\n- PostgreSQL\nCo oferujemy:\n- Mentoring",
+    "wants_letter": true,
+    "reason": "Polish role with supported technologies."
+  },
+  {
+    "id": "intern",
+    "title": "Software Engineering Intern",
+    "description": "Learn Go and Kubernetes with a mentor.\nPreferred qualifications:\n- Kubernetes",
+    "wants_letter": true,
+    "reason": "Training role with optional tools."
+  },
+  {
+    "id": "alternatives",
+    "title": "Backend Engineer",
+    "description": "Requirements:\n- Python or Go\n- SQL",
+    "wants_letter": true,
+    "reason": "Can satisfy the Python alternative."
+  },
+  {
+    "id": "missing-salary",
+    "title": "Machine Learning Engineer",
+    "description": "Wymagania:\n- Python\n- Pandas\nModel pracy do uzgodnienia.",
+    "wants_letter": true,
+    "reason": "ML skills match and salary is unknown."
+  },
+  {
+    "id": "monthly",
+    "title": "Python Developer",
+    "description": "Requirements:\n- Python\nSalary: PLN 8000 monthly.",
+    "wants_letter": true,
+    "reason": "Monthly band must not veto a technical fit."
+  },
+  {
+    "id": "narrow-gap",
+    "title": "API Developer",
+    "description": "Requirements:\n- Python\n- SQL\n- Redis",
+    "wants_letter": true,
+    "reason": "Two core skills match; one learnable gap."
+  },
+  {
+    "id": "pl-trainee",
+    "title": "Stażysta IT",
+    "description": "Nauczymy Cię obsługi platformy. Mile widziane pierwsze projekty w Pythonie.",
+    "wants_letter": true,
+    "reason": "Entry-level opportunity with training."
+  },
+  {
+    "id": "junior-stretch",
+    "title": "Cloud Support Trainee",
+    "description": "Requirements:\n- Linux\n- Kubernetes\nWe teach both technologies from scratch; beginners welcome.",
+    "wants_letter": true,
+    "reason": "Beginner eligible even though the bullets name unfamiliar tools."
+  },
+  {
+    "id": "java",
+    "title": "Java Platform Engineer",
+    "description": "Requirements:\n- Java\n- Spring\n- Kafka",
+    "wants_letter": false,
+    "reason": "Mandatory Java platform experience absent."
+  },
+  {
+    "id": "ios",
+    "title": "iOS Developer",
+    "description": "Requirements:\n- Swift\n- UIKit\n- Xcode",
+    "wants_letter": false,
+    "reason": "No mobile background."
+  },
+  {
+    "id": "security",
+    "title": "Security Operations Analyst",
+    "description": "Wymagania:\n- Splunk\n- Sentinel\n- PowerShell",
+    "wants_letter": false,
+    "reason": "Specialist SOC stack absent."
+  },
+  {
+    "id": "frontend",
+    "title": "Frontend Developer",
+    "description": "Requirements:\n- React\n- TypeScript\n- Next.js",
+    "wants_letter": false,
+    "reason": "Mandatory frontend specialization."
+  },
+  {
+    "id": "data-lead",
+    "title": "Senior Data Architect",
+    "description": "Requirements:\n- Snowflake\n- Databricks\nTen years leading enterprise architecture required.",
+    "wants_letter": false,
+    "reason": "Leadership and platform experience required."
+  },
+  {
+    "id": "android",
+    "title": "Android Developer",
+    "description": "Nasze wymagania:\n- Kotlin\n- Jetpack",
+    "wants_letter": false,
+    "reason": "Required native Android skills absent."
+  },
+  {
+    "id": "devops",
+    "title": "DevOps Engineer",
+    "description": "Requirements:\n- Terraform\n- Kubernetes\n- Helm",
+    "wants_letter": false,
+    "reason": "Required infrastructure specialization."
+  },
+  {
+    "id": "seniority",
+    "title": "Staff Python Developer",
+    "description": "Requirements:\n- Python\n- SQL\nMust have led platform teams for ten years.",
+    "wants_letter": false,
+    "reason": "Matching tools do not compensate for seniority."
+  },
+  {
+    "id": "office",
+    "title": "Python Developer",
+    "description": "Requirements:\n- Python\n- SQL\nFive days per week on site in another country, no relocation support.",
+    "wants_letter": false,
+    "reason": "Fixture applicant cannot relocate."
+  },
+  {
+    "id": "no-evidence",
+    "title": "Payroll Manager",
+    "description": "Lead the payroll department. Local payroll certification mandatory.",
+    "wants_letter": false,
+    "reason": "Out-of-scope occupation; no structured skill list."
+  }
+]

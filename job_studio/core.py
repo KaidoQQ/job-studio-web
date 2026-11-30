@@ -38,6 +38,7 @@ DEFAULT = {
     "exclude": "senior, principal, lead, staff",
     "profile": "",
     "prescore_roles": "",
+    "prescore_filter": False,
     "prescore_annual_pln": "",
     "sources": [
         {
@@ -98,6 +99,8 @@ def settings():
 def save_settings(value):
     clean = {k: value[k] for k in DEFAULT if k in value}
     clean["limit"] = max(1, min(200, int(clean.get("limit", 25))))
+    if "prescore_filter" in clean and not isinstance(clean["prescore_filter"], bool):
+        raise ValueError("prescore_filter must be a boolean")
     if "prescore_roles" in clean and not isinstance(clean["prescore_roles"], str):
         raise ValueError("Target roles must be comma-separated text")
     if "prescore_annual_pln" in clean:
@@ -509,6 +512,65 @@ class Runner:
         threading.Thread(target=self.run, args=(drafts,), daemon=True).start()
         return True
 
+    def draft_new(self, cfg):
+        from .prescore import deferral_reason, scoring_inputs
+
+        inputs = None
+        if cfg["prescore_filter"]:
+            try:
+                inputs, notes = scoring_inputs(cfg, enable_gate=True)
+                if notes:
+                    inputs = None
+                    self.log("Career-Ops: incomplete profile; proceeding with all candidates")
+            except (OSError, ValueError):
+                self.log("Career-Ops: profile unavailable; proceeding with all candidates")
+
+        eligible = "status='new' AND draft='' AND (expires_at='' OR julianday(expires_at)>julianday('now'))"
+        # Snapshot IDs only. A deferred entry must not consume a letter slot
+        # or prevent older eligible jobs from being reached on the next run.
+        with connect() as db:
+            ids = [r[0] for r in db.execute(
+                f"SELECT id FROM jobs WHERE {eligible} ORDER BY {NEWEST_ORDER}, id LIMIT ?",
+                (-1 if inputs is not None else cfg["limit"],),
+            )]
+        generated = 0
+        deferred = 0
+        for job_id in ids:
+            if self.stop.is_set() or generated >= cfg["limit"]:
+                break
+            with connect() as db:
+                job = db.execute(f"SELECT * FROM jobs WHERE id=? AND {eligible}", (job_id,)).fetchone()
+            if job is None:
+                continue
+            job = dict(job)
+            if inputs is not None:
+                try:
+                    reason = deferral_reason(job, inputs)
+                    if reason:
+                        self.log(f"Career-Ops: deferred {job['title']} ({reason})")
+                        deferred += 1
+                        continue
+                except (OSError, ValueError, KeyError, TypeError):
+                    inputs = None
+                    self.log("Career-Ops unavailable; continuing this run without filtering")
+            if self.stop.is_set():
+                break
+            self.log("Drafting: " + job["title"])
+            try:
+                draft = generate(job, cfg)
+                generated += 1
+                with connect() as db:
+                    db.execute(f"UPDATE jobs SET draft=?,status='draft',error='' WHERE id=? AND {eligible}",
+                               (draft, job_id))
+            except Exception as exc:
+                with connect() as db:
+                    db.execute(f"UPDATE jobs SET error=? WHERE id=? AND {eligible}", (str(exc), job_id))
+                self.log("Generation paused: " + str(exc))
+                break
+            self.stop.wait(1)
+        if deferred:
+            self.log(f"Career-Ops: deferred {deferred} bulk letters")
+
     def run(self, drafts):
         try:
             cfg = settings()
@@ -596,34 +658,7 @@ class Runner:
                         source["name"] + ": " + type(exc).__name__ + " — source skipped"
                     )
             if drafts:
-                with connect() as db:
-                    jobs = [
-                        dict(r)
-                        for r in db.execute(
-                            f"SELECT * FROM jobs WHERE status='new' AND draft='' AND (expires_at='' OR expires_at>datetime('now')) ORDER BY {NEWEST_ORDER} LIMIT ?",
-                            (cfg["limit"],),
-                        )
-                    ]
-                for job in jobs:
-                    if self.stop.is_set():
-                        break
-                    self.log("Drafting: " + job["title"])
-                    try:
-                        draft = generate(job, cfg)
-                        with connect() as db:
-                            db.execute(
-                                "UPDATE jobs SET draft=?,status='draft',error='' WHERE id=?",
-                                (draft, job["id"]),
-                            )
-                    except Exception as exc:
-                        with connect() as db:
-                            db.execute(
-                                "UPDATE jobs SET error=? WHERE id=?",
-                                (str(exc), job["id"]),
-                            )
-                        self.log("Generation paused: " + str(exc))
-                        break
-                    self.stop.wait(1)
+                self.draft_new(cfg)
             self.log(
                 "Stopped" if self.stop.is_set() else "Run complete — review your drafts"
             )

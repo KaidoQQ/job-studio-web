@@ -113,7 +113,7 @@ def get_vacancy(job_id: str) -> dict:
 
 @mcp.tool()
 def collect_vacancies(generate_letters: bool = True) -> dict:
-    """Start collection from configured sources; optionally use configured AI to draft letters. No submissions. Poll studio_status."""
+    """Start collection from configured sources; optionally draft letters using the saved bulk filter preference. No submissions. Poll studio_status."""
     return request("/api/run", {"drafts": generate_letters})
 
 

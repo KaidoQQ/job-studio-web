@@ -119,6 +119,15 @@ export default function Settings({ state, act, busy, collect }) {
           />
           Переключаться на второго провайдера при ошибке
         </label>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={cfg.prescore_filter}
+            onChange={(e) => setCfg({ ...cfg, prescore_filter: e.target.checked })}
+          />
+          Пропускать слабые совпадения Career-Ops при массовой подготовке писем
+        </label>
+        <p className="muted">Для отдельной вакансии письмо всегда можно подготовить через Parse plus.</p>
         <Field label="Ключ Infercom">
           <input
             type="password"

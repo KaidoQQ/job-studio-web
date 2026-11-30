@@ -1,6 +1,7 @@
 """On-demand Career-Ops advisory. Only the local subprocess sees the profile."""
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -8,6 +9,24 @@ from . import core
 from .applications import applicant
 
 SCRIPT = core.ROOT / "integrations" / "career-ops" / "score.mjs"
+
+
+# Skills listed for a training position may be the curriculum itself.
+TRAINING_TITLE = re.compile(
+    r"\b(interns?|internships?|trainees?|apprentices?(?:hips?)?|staż(?:ysta|ystka|yści)?|"
+    r"praktyk(?:ant(?:ka)?|i))\b", re.IGNORECASE,
+)
+
+
+def deferral_reason(job, inputs):
+    """Return a short explanation only when the bulk draft should be deferred."""
+    if TRAINING_TITLE.search(job["title"]):
+        return None
+    result = score_job(job, inputs)
+    if result["verdict"] == "skip" and not result["signals"]["requirements"]["unknown"]:
+        signal = result["signals"]["requirements"]
+        return f"{result['score']}/5; {signal['evidence']}"
+    return None
 
 
 def score_vacancy(job_id):
@@ -18,9 +37,18 @@ def score_vacancy(job_id):
     if job is None:
         raise ValueError("Vacancy not found")
 
-    cfg = core.settings()
+    inputs, notes = scoring_inputs(core.settings())
+    result = score_job(job, inputs)
+    return {"job_id": job_id, "mode": "advisory", "score": result["score"],
+            "signals": result["signals"], "notes": notes}
+
+
+def scoring_inputs(cfg, *, enable_gate=False):
+    """Read one profile snapshot, including at most one PDF read per bulk run."""
     roles = [role.strip() for role in cfg["prescore_roles"].split(",") if role.strip()]
     profile = {"target_roles": {"primary": roles}}
+    if enable_gate:
+        profile["pipeline"] = {"prescore": {"enabled": True}}
     if cfg["prescore_annual_pln"]:
         profile["compensation"] = {"minimum": cfg["prescore_annual_pln"], "currency": "PLN"}
 
@@ -46,12 +74,15 @@ def score_vacancy(job_id):
         notes.append("missing_experience")
     if not roles:
         notes.append("missing_target_roles")
+    return {"cvText": cv_text, "profile": profile}, notes
+
+
+def score_job(job, inputs):
     payload = {
+        **inputs,
         "title": job["title"],
         "company": job["company"],
         "jdText": (job["description"] or "")[:24000],
-        "cvText": cv_text,
-        "profile": profile,
     }
     try:
         process = subprocess.run(
@@ -62,4 +93,4 @@ def score_vacancy(job_id):
         raise ValueError("Для оценки Career-Ops установите Node.js 24 LTS.") from None
     except (subprocess.SubprocessError, OSError):
         raise ValueError("Не удалось выполнить локальную оценку Career-Ops.") from None
-    return {"job_id": job_id, "mode": "advisory", **json.loads(process.stdout), "notes": notes}
+    return json.loads(process.stdout)

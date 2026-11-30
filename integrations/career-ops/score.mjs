@@ -19,4 +19,4 @@ const result = prescore({ ...input, jdText });
 const signals = Object.fromEntries(Object.entries(result.signals).map(([name, signal]) =>
   [name, { score: signal.score, unknown: signal.unknown, evidence: signal.evidence.slice(0, 200) }]
 ));
-process.stdout.write(JSON.stringify({ score: result.score, signals }));
+process.stdout.write(JSON.stringify({ score: result.score, verdict: result.verdict, signals }));
