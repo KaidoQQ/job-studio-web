@@ -154,11 +154,14 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/applicant":
                 save_applicant(value)
             elif self.path == "/api/review/state":
-                return self.reply(filter_review.state())
+                return self.reply(filter_review.state(value.get("owner", 1), value.get("batch")))
             elif self.path == "/api/review/start":
-                return self.reply(filter_review.start())
+                return self.reply(filter_review.start(value.get("owner", 1), value.get("next_after")))
             elif self.path == "/api/review/label":
-                return self.reply(filter_review.label(value.get("id"), value.get("choice")))
+                return self.reply(filter_review.label(value.get("id"), value.get("choice"), value.get("owner", 1)))
+            elif self.path == "/api/review/profile":
+                return self.reply(filter_review.save_profile(value.get("owner", 1), value.get("config"),
+                                                             create=value.get("create") is True))
             elif self.path == "/api/prescore":
                 return self.reply(score_vacancy(value["id"]))
             elif self.path == "/api/apply":

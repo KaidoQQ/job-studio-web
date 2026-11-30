@@ -1,5 +1,5 @@
 import React from "react";
-import { Button, Icon, published, statuses } from "./ui";
+import { Button, Icon, published, statuses, workplace } from "./ui";
 import { post } from "./studio";
 import Prescore from "./Prescore";
 export default function Inbox({
@@ -142,7 +142,7 @@ function Detail({ job, state, edit, setEdit, act, busy }) {
         Открыть вакансию ↗
       </a>
       <p className="muted">
-        {job.company} · {job.location}
+        {[job.company, workplace(job)].filter(Boolean).join(" · ")}
       </p>
       <Prescore key={job.id} jobId={job.id} />
       {job.error && <p>{job.error}</p>}

@@ -22,6 +22,7 @@ from urllib.parse import (
 )
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
+from . import workplace
 from .credentials import get_key, model_name
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -81,7 +82,7 @@ def connect():
         source TEXT, description TEXT, location TEXT, created TEXT,
         draft TEXT DEFAULT '', status TEXT DEFAULT 'new', error TEXT DEFAULT '')""")
     columns = {row[1] for row in db.execute("PRAGMA table_info(jobs)")}
-    for column in ("published_at", "expires_at"):
+    for column in ("published_at", "expires_at", "work_mode"):
         if column not in columns:
             db.execute(f"ALTER TABLE jobs ADD COLUMN {column} TEXT DEFAULT ''")
     try:
@@ -165,7 +166,7 @@ class Document(HTMLParser):
     def description_text(self):
         text = " ".join(self.text)
         # Some ATS editors wrap a paragraph inside every list item.
-        return re.sub(r"(?m)^[ \t]*-[ \t]*\n\s*(?=\S)", "- ", text).strip()
+        return workplace.compact(re.sub(r"(?m)^[ \t]*-[ \t]*\n\s*(?=\S)", "- ", text))
 
     def handle_data(self, value):
         if self.script is not None:
@@ -251,7 +252,10 @@ def detail(url, title, source, on_progress=None):
         if post.get("description")
         else doc.description_text()
     )
-    location = post.get("jobLocation", "")
+    place = workplace.extract(url, post.get("title") or title, desc, post.get("jobLocation"),
+                              page=doc.description_text(), structured_mode=post.get("jobLocationType"))
+    if (urlsplit(url).hostname or "") == "careers.n-ix.com" and not organization:
+        organization = "N-iX"
     return dict(
         title=post.get("title") or title,
         company=organization.get("name", "")
@@ -259,10 +263,9 @@ def detail(url, title, source, on_progress=None):
         else str(organization),
         url=canonical(url),
         source=source,
-        description=desc[:24000],
-        location=json.dumps(location, ensure_ascii=False)
-        if location
-        else "See posting",
+        description=place["description"][:24000],
+        location=place["location"],
+        work_mode=place["work_mode"],
         published_at=normalize_date(post.get("datePosted")),
         expires_at=normalize_date(post.get("validThrough")),
     )
@@ -343,9 +346,11 @@ def public_feed(source):
                 url=canonical(url),
                 source=source["name"],
                 description=description[:24000],
-                location=location
-                if isinstance(location, str)
-                else json.dumps(location),
+                location=workplace.city_label(location),
+                work_mode=workplace.extract(url, item["title"], description, location, structured_mode=(
+                    item.get("workplaceType") or item.get("workplace_type")
+                    or ("remote" if item.get("isRemote") is True else "")
+                ))["work_mode"],
                 published_at=normalize_date(
                     item.get("publishedAt") or item.get("published_on")
                 ),
@@ -407,7 +412,7 @@ def put(job):
         ):
             return False
         cur = db.execute(
-            "INSERT OR IGNORE INTO jobs (id,title,company,url,source,description,location,created,published_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            "INSERT OR IGNORE INTO jobs (id,title,company,url,source,description,location,created,published_at,expires_at,work_mode) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (
                 key,
                 job["title"],
@@ -419,6 +424,7 @@ def put(job):
                 datetime.now(timezone.utc).isoformat(),
                 normalize_date(job.get("published_at")),
                 normalize_date(job.get("expires_at")),
+                job.get("work_mode", ""),
             ),
         )
         return cur.rowcount > 0

@@ -48,7 +48,7 @@ def score_vacancy(job_id):
             "signals": result["signals"], "notes": notes}
 
 
-def scoring_inputs(cfg, *, enable_gate=False):
+def scoring_inputs(cfg, *, enable_gate=False, cv_path=None):
     """Read one profile snapshot, including at most one PDF read per bulk run."""
     roles = [role.strip() for role in cfg["prescore_roles"].split(",") if role.strip()]
     profile = {"target_roles": {"primary": roles}}
@@ -58,7 +58,8 @@ def scoring_inputs(cfg, *, enable_gate=False):
         profile["compensation"] = {"minimum": cfg["prescore_annual_pln"], "currency": "PLN"}
 
     cv_text = cfg["profile"][:16000]
-    cv_path = applicant().get("cv_path")
+    if cv_path is None:
+        cv_path = applicant().get("cv_path")
     notes = []
     if cv_path:
         try:

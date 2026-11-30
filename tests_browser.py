@@ -67,6 +67,15 @@ def test_browser():
                 expect(review.get_by_text("Проверка завершена")).to_be_visible()
                 page.get_by_role("button", name="Настройки", exact=True).click()
                 expect(bulk_filter).to_be_checked()
+                page.get_by_role("button", name="Проверка фильтра").click()
+                review.get_by_role("button", name="Создать профиль").click()
+                review.get_by_label("Имя профиля", exact=True).fill("Друг")
+                expect(review.get_by_label("Подтверждённый опыт", exact=True)).to_have_value("")
+                review.get_by_label("Города для офиса").fill("Gdańsk")
+                review.get_by_role("button", name="Сохранить профиль").click()
+                expect(review.get_by_role("button", name="Начать проверку", exact=True)).to_be_visible()
+                review.get_by_label("Профиль проверки").select_option(label="Основной")
+                expect(review.get_by_text("Проверка завершена")).to_be_visible()
                 assert not errors, errors
                 browser.close()
         finally:

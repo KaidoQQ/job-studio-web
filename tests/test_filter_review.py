@@ -70,8 +70,41 @@ class FilterReviewTests(unittest.TestCase):
         self.assertEqual(sessions[0], sessions[1])
         self.assertEqual(sessions[0]["total"], 30)
         with core.connect() as db:
-            companies = {json.loads(r[0])["company"] for r in db.execute("SELECT job FROM filter_review")}
+            companies = {json.loads(r[0])["company"] for r in db.execute("SELECT job FROM review_cards")}
         self.assertFalse(companies & {"Test old", "Test applied", "Test expired", "Test 0"})
+
+    def test_separate_profiles_and_rounds(self):
+        self.add(1)
+        self.add(2)
+        main = filter_review.state()
+        main = filter_review.save_profile(1, {**main["config"], "size": 1})
+        first = filter_review.start()
+        key = first["current"]["id"]
+        filter_review.label(key, "want")
+        second = filter_review.start(next_after=1)
+        self.assertNotEqual(second["current"]["id"], key)
+        self.assertEqual(filter_review.start(next_after=1)["batch"], 2)
+        self.assertEqual(filter_review.state(batch=1)["answered"][0]["choice"], "want")
+        friend = filter_review.save_profile(1, {"name":"Friend"}, create=True)
+        self.assertEqual(friend["config"]["profile"], "")
+        self.assertEqual(friend["config"]["cv_path"], "")
+        self.assertEqual(friend["total"], 0)
+        with self.assertRaises(ValueError):
+            filter_review.label(key, "skip", friend["owner"])
+        filter_review.save_profile(friend["owner"], {**friend["config"], "profile":"Java", "prescore_roles":"Developer"})
+        self.assertEqual(filter_review.start(friend["owner"])["total"], 2)
+
+    def test_existing_cohort_migrates_with_labels_and_predictions(self):
+        with core.connect() as db:
+            db.execute("CREATE TABLE filter_review(position INTEGER,job_id TEXT,job TEXT,score REAL,deferred INTEGER,reason TEXT,choice TEXT)")
+            job = dict(id="old", title="Old", company="", location="See posting", url="https://justjoin.it/old",
+                       description="title\\n    \\n  description")
+            db.execute("INSERT INTO filter_review VALUES(1,'old',?,1.5,1,'original reason','want')",(json.dumps(job),))
+        first = filter_review.state()
+        self.assertEqual(first["total"], 1)
+        self.assertEqual(first["missed"], 1)
+        self.assertEqual(first["answered"][0]["reason"], "original reason")
+        self.assertEqual(first, filter_review.state())
 
     def test_empty_and_missing_profile(self):
         with self.assertRaises(ValueError):
