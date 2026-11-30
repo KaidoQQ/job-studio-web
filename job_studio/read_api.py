@@ -138,18 +138,21 @@ def status(run, application, parse_plus):
             ((now - timedelta(days=1)).isoformat(), now.isoformat()),
         ).fetchone()
         last = None
-        if application.get("job_id") and table_exists(db, "applications"):
-            last = db.execute(
-                "SELECT state FROM applications WHERE job_id=?",
-                (application["job_id"],),
-            ).fetchone()
-    outcome = last[0] if last else None
+        if table_exists(db, "applications"):
+            columns = "SELECT state,job_id,message,url FROM applications"
+            if application.get("job_id"):
+                last = db.execute(columns + " WHERE job_id=?", (application["job_id"],)).fetchone()
+            else:
+                last = db.execute(columns + " ORDER BY updated DESC LIMIT 1").fetchone()
+                if last:
+                    application = {**application, **{k: last[k] for k in ("job_id", "message", "url")}}
+    outcome = last["state"] if last else None
     questions = application.get("questions", []) if application["waiting"] else []
     if application["waiting"]:
         action = "answer_questions" if questions else "manual_action"
     elif application["running"]:
         action = "wait"
-    elif outcome in ("uncertain", "submitting"):
+    elif outcome in ("uncertain", "submitting", "awaiting_confirmation"):
         action = "verify_submission"
     else:
         action = "none"

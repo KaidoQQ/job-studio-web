@@ -15,6 +15,7 @@ from .site_bots import bot_for, diagnostics
 
 EVENTS_COMMITTED = threading.Condition()
 EVENT_WINDOW = 150
+CONFIRMATION_SECONDS = 10
 
 APPLICANT = {
     "first_name": "",
@@ -160,6 +161,7 @@ def create_attempt(job_id):
     with core.connect() as db:
         db.execute("""CREATE TABLE IF NOT EXISTS applications (
             job_id TEXT PRIMARY KEY, state TEXT NOT NULL, message TEXT, url TEXT, updated REAL)""")
+        db.execute("BEGIN IMMEDIATE")
         job = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
         if not job:
             raise ValueError("Vacancy not found")
@@ -204,6 +206,18 @@ def record(job_id, state, message, url=""):
     # Wake all readers only after the SQLite transaction has committed.
     with EVENTS_COMMITTED:
         EVENTS_COMMITTED.notify_all()
+
+
+def recover_interrupted_submissions():
+    """Called under the server's exclusive startup lock, before accepting requests."""
+    with core.connect() as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='applications'").fetchone():
+            return
+        interrupted = db.execute(
+            "SELECT job_id,url FROM applications WHERE state IN ('submitting','awaiting_confirmation')"
+        ).fetchall()
+    for entry in interrupted:
+        record(entry["job_id"], "uncertain", "Restarted before receipt was confirmed. Verify submission.", entry["url"])
 
 
 def application_events():
@@ -329,12 +343,32 @@ def prepare_embedded_form(page, scope, person, draft, progress):
         files = scope.locator("input[type=file]")
         if files.count() == 1:
             if not files.input_value():
-                files.set_input_files(person["cv_path"])
+                attach_cv(files, person["cv_path"])
         else:
-            with page.expect_file_chooser(timeout=5000) as chooser:
-                upload.click()
-            chooser.value.set_files(person["cv_path"])
+            try:
+                with page.expect_file_chooser(timeout=5000) as chooser:
+                    upload.click()
+            except Exception as exc:
+                raise CVUploadError("CV upload dialog failed: " + type(exc).__name__) from exc
+            attach_cv(chooser.value.element, person["cv_path"])
         progress("CV передано форме Just Join IT")
+
+
+class CVUploadError(ValueError):
+    """The browser or the site rejected the CV before submission."""
+
+
+def attach_cv(element, path):
+    try:
+        element.set_input_files(path)
+        reason = element.evaluate("""el => el.validationMessage ||
+            (el.getAttribute('aria-invalid') === 'true' &&
+             (document.getElementById(el.getAttribute('aria-errormessage'))?.textContent ||
+              'site marked the attachment invalid')) || ''""")
+    except Exception as exc:
+        raise CVUploadError("CV upload failed: " + type(exc).__name__) from exc
+    if reason:
+        raise CVUploadError("CV upload rejected: " + reason.strip()[:200])
 
 
 def is_success(page):
@@ -361,7 +395,7 @@ def fill_form(page, person, draft, on_progress=None):
             label = normal(field["label"])
             if any(w in label for w in ("cv", "resume", "życiorys")):
                 progress("Прикрепляю CV: " + field["label"])
-                element.set_input_files(person["cv_path"])
+                attach_cv(element, person["cv_path"])
                 progress("CV прикреплено")
             elif field["required"]:
                 missing.append(field["label"] or "Additional attachment")
@@ -467,7 +501,7 @@ class ApplicationRunner:
                 if not person[key]:
                     raise ValueError("Complete applicant setting: " + key)
             if not Path(person["cv_path"]).is_file():
-                raise ValueError("CV file not found")
+                raise ValueError("CV upload preparation failed: file not found")
             job = create_attempt(job_id)
             self.cancel.clear()
             self.manual_done.clear()
@@ -608,7 +642,7 @@ class ApplicationRunner:
     def run(self, job):
         driver = None
         clicked_submit = False
-        seen_form = False
+        manual_form_access = False
         try:
             from job_studio.browser.captcha_status import captcha_pending
             from job_studio.browser.session import BaseParserPW
@@ -631,7 +665,7 @@ class ApplicationRunner:
                     raise ManualCompletion()
                 if self.cancel.is_set():
                     raise InterruptedError()
-                if (clicked_submit or seen_form) and is_success(page):
+                if (clicked_submit or manual_form_access) and is_success(page):
                     self.update("submitted", "Application confirmed by employer", page)
                     try:
                         proof = core.DATA / "application_proofs"
@@ -643,11 +677,8 @@ class ApplicationRunner:
                         self.state["message"] += " (screenshot unavailable)"
                     return
                 if clicked_submit:
-                    self.pause(
-                        "Submission not confirmed. Check the browser/email. No automatic resubmission.",
-                        page,
-                    )
-                    continue
+                    self.update("uncertain", "No site confirmation after Apply. Verify receipt before retrying.", page)
+                    return
                 try:
                     core.validate_url(page.url)
                 except ValueError:
@@ -692,7 +723,6 @@ class ApplicationRunner:
                 self.update(
                     "filling", "Filling confirmed profile data and attaching CV", page
                 )
-                seen_form = True
                 person = applicant()
                 person["answers"] = {**person["answers"], **self.session_answers}
                 bot.prepare_form(
@@ -715,6 +745,7 @@ class ApplicationRunner:
                 )
                 if missing:
                     self.prepare_questions(missing, page)
+                    manual_form_access = True
                     self.pause(
                         "Нужно заполнить или подтвердить в браузере: "
                         + "; ".join(dict.fromkeys(missing))
@@ -733,6 +764,7 @@ class ApplicationRunner:
                     page.wait_for_timeout(1000)
                     continue
                 if (urlsplit(page.url).hostname or "").endswith("upwork.com"):
+                    manual_form_access = True
                     self.pause(
                         "Форма Upwork подготовлена. Проверь ставку, условия и расход Connects, затем отправь вручную и нажми «Закончить отклик — отправил сам».",
                         page,
@@ -745,6 +777,7 @@ class ApplicationRunner:
                     if submit.nth(i).is_visible() and submit.nth(i).is_enabled()
                 ]
                 if len(visible) != 1 or not fields.count():
+                    manual_form_access = True
                     self.pause(
                         "Cannot identify one enabled submit button. Check the form and continue.",
                         page,
@@ -762,7 +795,9 @@ class ApplicationRunner:
                     "submitting", "Submitting application; awaiting confirmation", page
                 )
                 visible[0].click()
-                for _ in range(20):
+                self.update("awaiting_confirmation", "Apply clicked. Waiting for site confirmation.", page)
+                deadline = time.monotonic() + CONFIRMATION_SECONDS
+                while time.monotonic() < deadline:
                     if is_success(page) or self.cancel.is_set():
                         break
                     page.wait_for_timeout(500)
@@ -777,13 +812,16 @@ class ApplicationRunner:
             )
         except InterruptedError:
             self.update(
-                "uncertain" if clicked_submit or seen_form else "cancelled",
+                "uncertain" if clicked_submit or manual_form_access else "cancelled",
                 "Stopped; verify any manually submitted application",
             )
         except Exception as exc:
+            uncertain = clicked_submit or manual_form_access
+            stage = "Submission unconfirmed" if uncertain else "Before submission"
+            reason = str(exc) if isinstance(exc, CVUploadError) else type(exc).__name__
             self.update(
-                "uncertain" if clicked_submit or seen_form else "failed",
-                "Browser workflow stopped: " + type(exc).__name__,
+                "uncertain" if uncertain else "failed",
+                stage + ": " + reason,
             )
             try:
                 self.state["diagnostics"] = diagnostics(page)
