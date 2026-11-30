@@ -77,19 +77,39 @@ def connect():
     DATA.mkdir(exist_ok=True)
     db = sqlite3.connect(DATA / "jobs.sqlite3", timeout=20)
     db.row_factory = sqlite3.Row
-    db.execute("""CREATE TABLE IF NOT EXISTS jobs (
-        id TEXT PRIMARY KEY, title TEXT, company TEXT, url TEXT UNIQUE,
-        source TEXT, description TEXT, location TEXT, created TEXT,
-        draft TEXT DEFAULT '', status TEXT DEFAULT 'new', error TEXT DEFAULT '')""")
-    columns = {row[1] for row in db.execute("PRAGMA table_info(jobs)")}
-    for column in ("published_at", "expires_at", "work_mode"):
-        if column not in columns:
-            db.execute(f"ALTER TABLE jobs ADD COLUMN {column} TEXT DEFAULT ''")
     try:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='vacancy_urls'").fetchone():
+            initialize_jobs(db)
         with db:
             yield db
     finally:
         db.close()
+
+
+def initialize_jobs(db):
+    """Upgrade existing databases atomically while retaining job and application IDs."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='vacancy_urls'").fetchone():
+            return
+        db.execute("""CREATE TABLE jobs_upgrade (
+            id TEXT PRIMARY KEY, title TEXT, company TEXT, url TEXT,
+            source TEXT, description TEXT, location TEXT, created TEXT,
+            draft TEXT DEFAULT '', status TEXT DEFAULT 'new', error TEXT DEFAULT '',
+            published_at TEXT DEFAULT '', expires_at TEXT DEFAULT '', work_mode TEXT DEFAULT '',
+            external_key TEXT UNIQUE)""")
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='jobs'").fetchone():
+            columns = ", ".join(r[1] for r in db.execute("PRAGMA table_info(jobs)"))
+            db.execute(f"INSERT INTO jobs_upgrade ({columns}) SELECT {columns} FROM jobs")
+            db.execute("DROP TABLE jobs")
+        db.execute("ALTER TABLE jobs_upgrade RENAME TO jobs")
+        db.execute("CREATE TABLE vacancy_urls (url TEXT PRIMARY KEY, job_id TEXT NOT NULL)")
+        db.execute("INSERT INTO vacancy_urls SELECT url,id FROM jobs WHERE url IS NOT NULL")
+
+
+def job_at_url(db, url):
+    return db.execute("""SELECT jobs.* FROM vacancy_urls JOIN jobs ON jobs.id=vacancy_urls.job_id
+                         WHERE vacancy_urls.url=?""", (canonical(url),)).fetchone()
 
 
 def settings():
@@ -142,7 +162,11 @@ def validate_url(url):
 
 def canonical(url):
     p = urlsplit(url)
-    return urlunsplit((p.scheme, p.netloc.lower(), p.path.rstrip("/"), "", ""))
+    # Keep requisition and routing parameters; strip only known referral parameters.
+    query = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True)
+             if not k.lower().startswith("utm_") and k.lower() not in ("ref", "referrer", "gh_src", "trackingid")]
+    fragment = p.fragment if p.fragment.startswith(("/", "!/")) else ""
+    return urlunsplit((p.scheme, p.netloc.lower(), p.path.rstrip("/"), urlencode(sorted(query)), fragment))
 
 
 class Document(HTMLParser):
@@ -266,6 +290,7 @@ def detail(url, title, source, on_progress=None):
         description=place["description"][:24000],
         location=place["location"],
         work_mode=place["work_mode"],
+        external_id=post["identifier"].get("value") if isinstance(post.get("identifier"), dict) else post.get("identifier"),
         published_at=normalize_date(post.get("datePosted")),
         expires_at=normalize_date(post.get("validThrough")),
     )
@@ -304,9 +329,7 @@ def public_feed(source):
         jobs = []
         for listing in listings[: settings()["limit"]]:
             with connect() as db:
-                exists = db.execute(
-                    "SELECT 1 FROM jobs WHERE url=?", (canonical(listing["url"]),)
-                ).fetchone()
+                exists = job_at_url(db, listing["url"])
             if not exists:
                 jobs.append(detail(listing["url"], listing["title"], source["name"]))
         return jobs
@@ -343,6 +366,7 @@ def public_feed(source):
             dict(
                 title=item["title"],
                 company=board,
+                external_id=item.get("shortcode") or item.get("id"),
                 url=canonical(url),
                 source=source["name"],
                 description=description[:24000],
@@ -394,11 +418,28 @@ NEWEST_ORDER = (
 
 
 def put(job):
+    """Prefer a publisher-scoped requisition ID, then an exact canonical URL.
+    Title, employer and location alone never identify a vacancy.
+    """
     identity = canonical(job["url"])
-    key = hashlib.sha256(identity.encode()).hexdigest()[:24]
+    external_id = job.get("external_id")
+    parts = urlsplit(identity)
+    scope = parts.path.strip("/").split("/")[0] if parts.hostname in ("jobs.ashbyhq.com", "apply.workable.com") else job["company"].strip().casefold()
+    external = None
+    if isinstance(external_id, (str, int)) and str(external_id).strip():
+        external = json.dumps([parts.hostname, scope, str(external_id).strip()], ensure_ascii=False)
     with connect() as db:
-        existing = db.execute("SELECT id FROM jobs WHERE url=?", (identity,)).fetchone()
+        db.execute("BEGIN IMMEDIATE")
+        existing = db.execute("SELECT * FROM jobs WHERE external_key=?", (external,)).fetchone()
+        if existing is None:
+            by_url = job_at_url(db, identity)
+            if by_url and (not external or by_url["external_key"] in (None, external)):
+                existing = by_url
+        key = existing["id"] if existing else hashlib.sha256((external or identity).encode()).hexdigest()[:24]
+        db.execute("INSERT INTO vacancy_urls VALUES (?,?) ON CONFLICT(url) DO UPDATE SET job_id=excluded.job_id",
+                   (identity, key))
         if existing:
+            db.execute("UPDATE jobs SET external_key=COALESCE(external_key,?),url=? WHERE id=?", (external, identity, key))
             for column in ("published_at", "expires_at"):
                 value = normalize_date(job.get(column))
                 if value:
@@ -407,17 +448,8 @@ def put(job):
                         (value, existing["id"]),
                     )
             return False
-        # Same company/title across city-specific advertisements is one vacancy.
-        if (
-            job["company"]
-            and db.execute(
-                "SELECT 1 FROM jobs WHERE lower(company)=lower(?) AND lower(title)=lower(?)",
-                (job["company"], job["title"]),
-            ).fetchone()
-        ):
-            return False
         cur = db.execute(
-            "INSERT OR IGNORE INTO jobs (id,title,company,url,source,description,location,created,published_at,expires_at,work_mode) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO jobs (id,title,company,url,source,description,location,created,published_at,expires_at,work_mode,external_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 key,
                 job["title"],
@@ -430,6 +462,7 @@ def put(job):
                 normalize_date(job.get("published_at")),
                 normalize_date(job.get("expires_at")),
                 job.get("work_mode", ""),
+                external,
             ),
         )
         return cur.rowcount > 0
@@ -651,9 +684,7 @@ class Runner:
                         if self.stop.is_set() or len(seen) > cfg["limit"]:
                             break
                         with connect() as db:
-                            exists = db.execute(
-                                "SELECT 1 FROM jobs WHERE url=?", (url,)
-                            ).fetchone()
+                            exists = job_at_url(db, url)
                         if exists:
                             continue
                         try:

@@ -32,11 +32,8 @@ class ParsePlus:
 
     def run(self, url, title, apply):
         try:
-            canonical = core.canonical(url)
             with core.connect() as db:
-                row = db.execute(
-                    "SELECT * FROM jobs WHERE url=?", (canonical,)
-                ).fetchone()
+                row = core.job_at_url(db, url)
             if row:
                 job = dict(row)
                 self.log("Вакансия уже есть — использую сохранённую карточку")
@@ -50,15 +47,7 @@ class ParsePlus:
                 )
                 core.put(parsed)
                 with core.connect() as db:
-                    row = db.execute(
-                        "SELECT * FROM jobs WHERE url=?",
-                        (core.canonical(parsed["url"]),),
-                    ).fetchone()
-                    if not row and parsed["company"]:
-                        row = db.execute(
-                            "SELECT * FROM jobs WHERE lower(company)=lower(?) AND lower(title)=lower(?)",
-                            (parsed["company"], parsed["title"]),
-                        ).fetchone()
+                    row = core.job_at_url(db, parsed["url"])
                 if not row:
                     raise ValueError("Не удалось сохранить вакансию")
                 job = dict(row)
