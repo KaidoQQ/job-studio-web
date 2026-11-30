@@ -383,6 +383,11 @@ def newest_source_url(url):
     return url
 
 
+# SQLite normalizes ISO offsets and both timestamp separators to UTC in julianday.
+# Empty and legacy NULL expiry mean the source supplied no deadline.
+OPEN_DEADLINE = "(COALESCE(expires_at,'')='' OR julianday(expires_at)>julianday('now'))"
+
+
 NEWEST_ORDER = (
     "CASE WHEN published_at='' THEN 1 ELSE 0 END, published_at DESC, created DESC"
 )
@@ -531,7 +536,7 @@ class Runner:
             except (OSError, ValueError):
                 self.log("Career-Ops: profile unavailable; proceeding with all candidates")
 
-        eligible = "status='new' AND draft='' AND (expires_at='' OR julianday(expires_at)>julianday('now'))"
+        eligible = f"status='new' AND draft='' AND {OPEN_DEADLINE}"
         # Snapshot IDs only. A deferred entry must not consume a letter slot
         # or prevent older eligible jobs from being reached on the next run.
         with connect() as db:

@@ -66,14 +66,21 @@ class ParsePlus:
             if job["status"] == "applied":
                 self.log("Этот отклик уже отмечен отправленным. Повторно не отправляю.")
                 return
+            with core.connect() as db:
+                if not db.execute(f"SELECT 1 FROM jobs WHERE id=? AND {core.OPEN_DEADLINE}", (job["id"],)).fetchone():
+                    self.log("Срок подачи истёк. Подготовка отклика завершена.")
+                    return
             if not job["draft"].strip():
                 self.log("Готовлю письмо через выбранного AI-провайдера")
                 draft = core.generate(job, core.settings())
                 with core.connect() as db:
-                    db.execute(
-                        "UPDATE jobs SET draft=?,status='draft',error='' WHERE id=? AND draft=''",
+                    saved = db.execute(
+                        f"UPDATE jobs SET draft=?,status='draft',error='' WHERE id=? AND draft='' AND {core.OPEN_DEADLINE}",
                         (draft, job["id"]),
                     )
+                    if not saved.rowcount:
+                        self.log("Карточка изменилась или срок подачи истёк.")
+                        return
             else:
                 self.log("Сохранённое письмо оставлено без изменений")
             if apply:
