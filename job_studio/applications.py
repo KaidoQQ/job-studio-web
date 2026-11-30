@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import core
-from .site_bots import bot_for, diagnostics
+from .site_bots import CVUploadError, attach_cv, bot_for, diagnostics
 
 EVENTS_COMMITTED = threading.Condition()
 EVENT_WINDOW = 150
@@ -346,37 +346,20 @@ def prepare_embedded_form(page, scope, person, draft, progress):
         files = scope.locator("input[type=file]")
         if files.count() == 1:
             if not files.input_value():
-                attach_cv(files, person["cv_path"])
+                attach_cv(page, files, person["cv_path"])
         else:
             try:
                 with page.expect_file_chooser(timeout=5000) as chooser:
                     upload.click()
             except Exception as exc:
                 raise CVUploadError("CV upload dialog failed: " + type(exc).__name__) from exc
-            attach_cv(chooser.value.element, person["cv_path"])
+            attach_cv(page, chooser.value.element, person["cv_path"])
         progress("CV передано форме Just Join IT")
-
-
-class CVUploadError(ValueError):
-    """The browser or the site rejected the CV before submission."""
-
-
-def attach_cv(element, path):
-    try:
-        element.set_input_files(path)
-        reason = element.evaluate("""el => el.validationMessage ||
-            (el.getAttribute('aria-invalid') === 'true' &&
-             (document.getElementById(el.getAttribute('aria-errormessage'))?.textContent ||
-              'site marked the attachment invalid')) || ''""")
-    except Exception as exc:
-        raise CVUploadError("CV upload failed: " + type(exc).__name__) from exc
-    if reason:
-        raise CVUploadError("CV upload rejected: " + reason.strip()[:200])
 
 
 def is_success(page):
     # Job descriptions containing a polite closing are not a confirmation.
-    if re.search(r"/(thankyou|thank-you|careers-thanks)(/|\?|$)", page.url, re.I):
+    if re.search(r"/(thankyou|thank-you|careers-thanks)(/|$)", urlsplit(page.url).path, re.I):
         return True
     return any(
         SUCCESS.fullmatch(line.strip())
@@ -400,7 +383,7 @@ def fill_form(page, person, draft, on_progress=None):
             label = normal(field["label"])
             if any(w in label for w in ("cv", "resume", "życiorys")):
                 progress("Прикрепляю CV: " + field["label"])
-                attach_cv(element, person["cv_path"])
+                attach_cv(page, element, person["cv_path"])
                 progress("CV прикреплено")
             elif field["required"]:
                 missing.append(field["label"] or "Additional attachment")
@@ -529,6 +512,15 @@ class ApplicationRunner:
         url = page.url if page else self.state["url"]
         self.state.update(message=message, url=url)
         record(self.state["job_id"], status, message, url)
+
+    def confirm(self, page, job_id):
+        self.update("submitted", "Application confirmed by employer", page)
+        try:
+            proof = core.DATA / "application_proofs"
+            proof.mkdir(exist_ok=True)
+            page.screenshot(path=str(proof / (job_id + ".png")), full_page=True)
+        except Exception:
+            self.state["message"] += " (screenshot unavailable)"
 
     def finish_manual(self, job_id):
         if job_id != self.state["job_id"]:
@@ -662,6 +654,14 @@ class ApplicationRunner:
             driver.on_step = lambda message: self.update("starting", message)
             driver._setup_driver()
             page = driver.page
+            navigation_ok = True
+
+            def check_navigation(response):
+                nonlocal navigation_ok
+                if response.request.is_navigation_request() and response.frame == page.main_frame:
+                    navigation_ok = response.status < 400
+
+            page.context.on("response", check_navigation)
             page.set_default_timeout(5000)
             page.goto(job["url"], wait_until="domcontentloaded", timeout=45000)
             for step in range(30):
@@ -669,19 +669,8 @@ class ApplicationRunner:
                     raise ManualCompletion()
                 if self.cancel.is_set():
                     raise InterruptedError()
-                if (clicked_submit or manual_form_access) and is_success(page):
-                    self.update("submitted", "Application confirmed by employer", page)
-                    try:
-                        proof = core.DATA / "application_proofs"
-                        proof.mkdir(exist_ok=True)
-                        page.screenshot(
-                            path=str(proof / (job["id"] + ".png")), full_page=True
-                        )
-                    except Exception:
-                        self.state["message"] += " (screenshot unavailable)"
-                    return
-                if clicked_submit:
-                    self.update("uncertain", "No site confirmation after Apply. Verify receipt before retrying.", page)
+                if manual_form_access and navigation_ok and is_success(page):
+                    self.confirm(page, job["id"])
                     return
                 try:
                     core.validate_url(page.url)
@@ -801,12 +790,16 @@ class ApplicationRunner:
                 visible[0].click()
                 self.update("awaiting_confirmation", "Apply clicked. Waiting for site confirmation.", page)
                 deadline = time.monotonic() + CONFIRMATION_SECONDS
-                while time.monotonic() < deadline:
-                    if is_success(page) or self.cancel.is_set():
-                        break
+                while True:
+                    if navigation_ok and is_success(page):
+                        self.confirm(page, job["id"])
+                        return
+                    if self.cancel.is_set() or time.monotonic() >= deadline:
+                        self.update("uncertain", "No site confirmation after Apply. Verify receipt before retrying.", page)
+                        return
                     page.wait_for_timeout(500)
             self.update(
-                "uncertain" if clicked_submit else "failed",
+                "uncertain" if manual_form_access else "failed",
                 "Step limit reached; check the browser manually",
                 page,
             )

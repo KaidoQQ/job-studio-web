@@ -48,6 +48,11 @@ class ApplicationBrowserTests(unittest.TestCase):
     def route(self, route):
         if route.request.url == self.url and route.request.method == "GET":
             route.fulfill(content_type="text/html", body=self.form)
+        elif route.request.url.endswith("/thank-you"):
+            self.posts += 1
+            route.fulfill(status=503, content_type="text/html", body="Service unavailable")
+        elif route.request.url.endswith("/attachments"):
+            route.fulfill(status=413, body="File too large")
         elif route.request.url.endswith("/receipt") and route.request.method == "POST":
             self.posts += 1
             self.payload = route.request.post_data
@@ -111,6 +116,21 @@ class ApplicationBrowserTests(unittest.TestCase):
         self.assertIn("CV upload rejected: PDF too large", event["message"])
         self.assertEqual(self.posts, 0)
         apps.create_attempt(self.job_id)  # safe to retry
+
+    def test_upload_service_rejects_file(self):
+        self.form = self.form.replace("type=file",
+            """type=file onchange="fetch('/attachments', {method:'POST', body:this.files[0]})" """)
+        self.start()
+        event = self.finish()[-1]
+        self.assertEqual(event["state"], "failed")
+        self.assertIn("CV upload failed: HTTP 413", event["message"])
+        self.assertEqual(self.posts, 0)
+
+    def test_failed_thank_you_page_does_not_confirm(self):
+        self.form = self.form.replace("/receipt", "/thank-you")
+        self.start()
+        self.assertEqual(self.finish()[-1]["state"], "uncertain")
+        self.assertEqual(self.posts, 1)
 
     def test_network_loss_after_apply(self):
         self.drop = True
