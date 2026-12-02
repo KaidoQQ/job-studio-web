@@ -93,6 +93,7 @@ export default function Inbox({
             <button
               key={j.id}
               className={"job " + (j.id === selected ? "selected" : "")}
+              aria-pressed={j.id === selected}
               onClick={() => choose(j.id)}
             >
               <span className="job-head">
@@ -139,7 +140,7 @@ function Detail({ job, state, edit, setEdit, act, busy, openCv }) {
   };
   return (
     <>
-      <span className="eyebrow">{job.source}</span>
+      <span className="job-source">{job.source}</span>
       <h2>{job.title}</h2>
       <p className="muted">
         {published(job)} · Найдено{" "}

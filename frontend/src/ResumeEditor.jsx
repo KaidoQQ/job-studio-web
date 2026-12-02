@@ -49,7 +49,7 @@ export default function ResumeEditor({ owner, jobId, title, close }) {
     <textarea aria-label="Текст CV" rows="16" maxLength="40000" disabled={busy || !cv}
       value={text} onChange={e => setText(e.target.value)} />
     <div className="actions">
-      <Button icon="sparkles" disabled={busy || !cv} onClick={() => run(async () => {
+      <Button icon="file" disabled={busy || !cv} onClick={() => run(async () => {
         const result = await post("cv/preview", { ...target, text });
         setText(result.text); setMessage("Черновик готов. Проверьте факты перед сохранением.");
       })}>{jobId ? "Адаптировать с AI" : "Составить с AI"}</Button>

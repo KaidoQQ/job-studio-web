@@ -4,31 +4,36 @@ import { post } from "./studio";
 export default function ParsePlus({ state, open, act, busy }) {
   const [url, setUrl] = useState(""),
     [title, setTitle] = useState("");
+  const link = url.trim();
+  const validLink = /^https:\/\//i.test(link) && URL.canParse(link);
+  const invalidLink = Boolean(link) && !validLink;
   const p = state.parse_plus;
   const start = (apply) =>
-    act(() => post("parse-plus", { url: url.trim(), title, apply }));
+    act(() => post("parse-plus", { url: link, title, apply }));
   return (
     <section className="section settings">
       <div className="panel">
-        <h1>
-          Parse <em>plus.</em>
-        </h1>
+        <h2>Разобрать одну вакансию</h2>
         <Field label="Ссылка на вакансию">
           <input
             type="url"
-            placeholder="https://www.upwork.com/jobs/…"
+            aria-invalid={invalidLink || undefined}
+            aria-describedby={invalidLink ? "parse-url-error" : undefined}
             value={url}
             onChange={(e) => setUrl(e.target.value)}
           />
         </Field>
+        {invalidLink && (
+          <p id="parse-url-error" role="status">Введите полную ссылку, начинающуюся с https://</p>
+        )}
         <Field label="Название (необязательно)">
           <input value={title} onChange={(e) => setTitle(e.target.value)} />
         </Field>
         <div className="actions">
           <Button
-            icon="sparkles"
+            icon="file"
             className="primary"
-            disabled={busy || p.running || !url.trim()}
+            disabled={busy || p.running || !validLink}
             onClick={() => start(false)}
           >
             Разобрать и подготовить письмо
@@ -36,7 +41,7 @@ export default function ParsePlus({ state, open, act, busy }) {
           <Button
             icon="send"
             disabled={
-              busy || p.running || state.application.running || !url.trim()
+              busy || p.running || state.application.running || !validLink
             }
             onClick={() => start(true)}
           >
