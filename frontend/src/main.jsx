@@ -79,7 +79,7 @@ function App() {
       <aside>
         <div className="brand">
           <span className="mark">
-            <Icon name="sparkles" />
+            <Icon name="briefcase" />
           </span>
           Job Studio
         </div>
@@ -100,13 +100,7 @@ function App() {
       </aside>
       <main>
         <header>
-          <div>
-            <h1>
-              Работа, которая
-              <br />
-              <em>тебе подходит.</em>
-            </h1>
-          </div>
+          <h1>{pages.find(([id]) => id === page)[2]}</h1>
           <div className="actions">
             <Button
               icon="stop"
@@ -117,16 +111,16 @@ function App() {
             </Button>
             <Button
               className="primary"
-              icon="sparkles"
+              icon="search"
               disabled={busy || !state || state.run.running}
               onClick={() => collect(false)}
             >
-              Найти возможности
+              Найти вакансии
             </Button>
           </div>
         </header>
-        <div className={"progress " + (state?.run.running ? "busy" : "")}>
-          <span className="dot" />
+        <div className="progress">
+          <Icon name="activity" />
           <span role="status">
             {offline
               ? "Нет соединения с приложением"
