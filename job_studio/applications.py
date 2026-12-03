@@ -616,7 +616,7 @@ class ApplicationRunner:
     def pause(self, message, page):
         self.resume.clear()
         try:
-            self.state["diagnostics"] = diagnostics(page)
+            self.state["diagnostics"] = {} if core.linkedin.is_linkedin(page.url) else diagnostics(page)
         except Exception:
             self.state["diagnostics"] = {}
         self.update("needs_input", message, page)
@@ -656,10 +656,18 @@ class ApplicationRunner:
             page = driver.page
             navigation_ok = True
 
+            from playwright.sync_api import Error as BrowserError
+
             def check_navigation(response):
                 nonlocal navigation_ok
-                if response.request.is_navigation_request() and response.frame == page.main_frame:
-                    navigation_ok = response.status < 400
+                if response.request.is_navigation_request():
+                    try:
+                        frame = response.frame
+                    except BrowserError:
+                        # Chromium can report the first popup response before creating its frame.
+                        return
+                    if frame == page.main_frame:
+                        navigation_ok = response.status < 400
 
             page.context.on("response", check_navigation)
             page.set_default_timeout(5000)
@@ -669,6 +677,18 @@ class ApplicationRunner:
                     raise ManualCompletion()
                 if self.cancel.is_set():
                     raise InterruptedError()
+                if core.linkedin.is_linkedin(page.url):
+                    manual_form_access = True
+                    self.pause(
+                        "Открой отклик в LinkedIn. После Easy Apply нажми «Закончить отклик — отправил сам». "
+                        "Если открылся сайт работодателя, нажми «Продолжить» для заполнения формы.", page)
+                    pages = [tab for tab in page.context.pages if not tab.is_closed()]
+                    if pages and pages[-1] != page:
+                        page = pages[-1]
+                        navigation_ok = True
+                    if not core.linkedin.is_linkedin(page.url):
+                        manual_form_access = False
+                    continue
                 if manual_form_access and navigation_ok and is_success(page):
                     self.confirm(page, job["id"])
                     return

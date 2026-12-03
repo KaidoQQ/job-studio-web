@@ -125,6 +125,16 @@ def test_browser():
                         assert box and box["height"] > 0 and box["y"] >= bounds["y"] and box["y"] + box["height"] <= previous_bottom, (bounds, box)
                 cards.filter(has_text="Fixture 3 Python developer").click()
                 expect(page.locator(".detail")).to_contain_text("Fixture 3 Python developer")
+                page.get_by_role("button", name="Настройки", exact=True).click()
+                search = page.get_by_label("Ссылка на поиск вакансий LinkedIn")
+                fixture_url = "https://www.linkedin.com/jobs/search/?keywords=Backend&location=Poland"
+                search.fill(fixture_url)
+                def linkedin_response(route):
+                    assert route.request.post_data_json["url"] == fixture_url
+                    route.fulfill(json={"found": 2, "added": 1, "existing": 1})
+                page.route("**/api/linkedin/search", linkedin_response)
+                page.get_by_role("button", name="Собрать с сайта LinkedIn").click()
+                expect(page.get_by_text("Найдено на странице: 2. Добавлено: 1. Уже в списке: 1.")).to_be_visible()
                 assert not errors, errors
                 browser.close()
         finally:

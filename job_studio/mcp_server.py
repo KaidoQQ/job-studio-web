@@ -66,6 +66,15 @@ def request(path, payload=None, *, timeout=10):
 
 
 @mcp.tool()
+def collect_linkedin_jobs(url: str = "", limit: int = 25) -> dict:
+    """Read one public LinkedIn Jobs search page, newest first. Optional /jobs/search/ URL.
+    Store the first matching results and return counts and IDs. No AI or applications.
+    Use parse_vacancy for full details and a letter, then start_application for a selected job.
+    """
+    return request("/api/linkedin/search", {"url": url, "limit": limit}, timeout=30)
+
+
+@mcp.tool()
 def studio_status() -> dict:
     """Read running tasks and unanswered application questions, without all vacancy text."""
     return request("/api/mcp/status")

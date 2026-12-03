@@ -22,7 +22,7 @@ from urllib.parse import (
 )
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
-from . import workplace
+from . import linkedin, workplace
 from .credentials import get_key, model_name
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -36,6 +36,7 @@ DEFAULT = {
     "fallback": True,
     "limit": 25,
     "keywords": "python, machine learning, data scientist, data engineer, backend",
+    "linkedin_search_url": "",
     "exclude": "senior, principal, lead, staff",
     "profile": "",
     "prescore_roles": "",
@@ -129,8 +130,13 @@ def save_settings(value):
         if floor and not re.fullmatch(r"[1-9][0-9]{0,8}", floor):
             raise ValueError("Enter a positive annual salary in whole PLN or leave it empty")
         clean["prescore_annual_pln"] = floor
+    if clean.get("linkedin_search_url"):
+        clean["linkedin_search_url"] = linkedin.search_url(clean["linkedin_search_url"])
     for source in clean.get("sources", []):
-        validate_url(source["url"])
+        if linkedin.is_linkedin(source["url"]):
+            source["url"] = linkedin.search_url(source["url"])
+        else:
+            validate_url(source["url"])
     DATA.mkdir(exist_ok=True)
     path = DATA / "settings.json"
     temp = path.with_suffix(".tmp")
@@ -142,6 +148,10 @@ def save_settings(value):
 
 def validate_url(url):
     host = (urlsplit(url).hostname or "").lower()
+    if linkedin.is_linkedin(url):
+        if linkedin.job_url(url):
+            return
+        raise ValueError("Нужна ссылка LinkedIn на конкретную вакансию")
     allowed = (
         "justjoin.it",
         "nofluffjobs.com",
@@ -161,6 +171,8 @@ def validate_url(url):
 
 
 def canonical(url):
+    if linkedin.is_linkedin(url) and (link := linkedin.job_url(url)):
+        return link
     p = urlsplit(url)
     # Keep requisition and routing parameters; strip only known referral parameters.
     query = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True)
@@ -251,6 +263,8 @@ def postings(value):
 
 
 def detail(url, title, source, on_progress=None):
+    if linkedin.is_linkedin(url):
+        return linkedin.detail(url)
     if (urlsplit(url).hostname or "").endswith("upwork.com"):
         from job_studio.browser.upwork_job import UpWorkPW
 
@@ -316,6 +330,8 @@ def job_link(url):
 
 def public_feed(source):
     """Use documented public feeds for JavaScript-only ATS boards."""
+    if linkedin.is_linkedin(source["url"]):
+        return linkedin.search(source["url"])
     parts = urlsplit(source["url"])
     board = parts.path.strip("/").split("/")[0]
     if parts.hostname in ("www.upwork.com", "upwork.com"):
@@ -439,6 +455,10 @@ def put(job):
         db.execute("INSERT INTO vacancy_urls VALUES (?,?) ON CONFLICT(url) DO UPDATE SET job_id=excluded.job_id",
                    (identity, key))
         if existing:
+            if job["source"] == linkedin.SOURCE and linkedin.job_url(identity):
+                for column in ("company", "location", "work_mode", "description"):
+                    if not existing[column] and job.get(column):
+                        db.execute(f"UPDATE jobs SET {column}=? WHERE id=?", (job[column], key))
             db.execute("UPDATE jobs SET external_key=COALESCE(external_key,?),url=? WHERE id=?", (external, identity, key))
             for column in ("published_at", "expires_at"):
                 value = normalize_date(job.get(column))
@@ -473,6 +493,10 @@ def generate(job, cfg):
         raise ValueError(
             "Add your verified experience in Profile before generating drafts."
         )
+    if linkedin.is_linkedin(job.get("url", "")) and not job["description"].strip():
+        parsed = linkedin.detail(job["url"])
+        put(parsed)
+        job = {**job, **parsed}
     prompt = (
         "Write a concise first-person application letter in the language of the vacancy. "
         "Use only facts in PROFILE. Never invent skills, employment, degrees or achievements. "
@@ -630,7 +654,10 @@ class Runner:
             excluded = [
                 s.strip().lower() for s in cfg["exclude"].split(",") if s.strip()
             ]
-            for source in cfg["sources"]:
+            sources = list(cfg["sources"])
+            if cfg.get("linkedin_search_url") and not any(s.get("url") == cfg["linkedin_search_url"] for s in sources):
+                sources.insert(0, {"name": linkedin.SOURCE, "url": cfg["linkedin_search_url"]})
+            for source in sources:
                 if self.stop.is_set():
                     break
                 if not source.get("enabled", True):
@@ -653,6 +680,11 @@ class Runner:
                             )
                         ]
                         count = 0
+                        if linkedin.is_linkedin(source["url"]):
+                            with connect() as db:
+                                matched = [j for j in matched if not job_at_url(db, j["url"])]
+                            # When dates tie, insert the newest result last for discovery ordering.
+                            matched = list(reversed(matched[:cfg["limit"]]))
                         for job in matched[: cfg["limit"]]:
                             if self.stop.is_set():
                                 break
@@ -703,6 +735,8 @@ class Runner:
                             else "collection complete"
                         )
                     )
+                except ValueError as exc:
+                    self.log(source["name"] + ": " + (str(exc) if linkedin.is_linkedin(source["url"]) else "invalid source data"))
                 except Exception as exc:
                     self.log(
                         source["name"] + ": " + type(exc).__name__ + " — source skipped"

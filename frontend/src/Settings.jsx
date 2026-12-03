@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { Button, Field } from "./ui";
+import LinkedInJobs from "./LinkedInJobs";
 import { post } from "./studio";
 const labels = {
   first_name: "Имя",
@@ -164,6 +165,7 @@ export default function Settings({ state, act, busy, collect }) {
           />
         </Field>
       </div>
+      <LinkedInJobs cfg={cfg} setCfg={setCfg} act={act} busy={busy} />
       <Button className="primary" disabled={busy} onClick={saveSettings}>
         Сохранить настройки
       </Button>

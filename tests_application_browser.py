@@ -108,6 +108,34 @@ class ApplicationBrowserTests(unittest.TestCase):
                          cv=["test.pdf"], letter=["Test letter\r\nhttps://example.invalid/profile"],
                          consent=["on"]))
 
+    def test_linkedin_handoff_to_employer_popup(self):
+        self.url = "https://www.linkedin.com/jobs/view/123"
+        external = "https://fixture.traffit.com/public/job/123"
+        employer_form = self.form
+        self.form = f'<a target="_blank" href="{external}">Apply on employer site</a>'
+        original_route = self.route
+
+        def route(request):
+            if request.request.url == external:
+                request.fulfill(content_type="text/html", body=employer_form)
+            else:
+                original_route(request)
+        self.route = route
+
+        def simulate_user(message, page):
+            self.assertIn("Easy Apply", message)
+            self.assertEqual(self.posts, 0)
+            with page.expect_popup() as popup:
+                page.get_by_text("Apply on employer site").click()
+            popup.value.wait_for_load_state("domcontentloaded")
+
+        with patch.object(self.runner, "pause", side_effect=simulate_user) as pause:
+            self.start()
+            events = self.finish()
+            self.assertEqual(events[-1]["state"], "submitted", events)
+            pause.assert_called_once()
+            self.assertEqual(self.posts, 1)
+
     def test_cv_refused_before_submit(self):
         self.form = self.form.replace("type=file", """type=file onchange="this.setCustomValidity('PDF too large')" """)
         self.start()
