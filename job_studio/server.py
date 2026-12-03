@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import filter_review, read_api, resume
+from . import filter_review, linkedin, read_api, resume
 from .applications import (
     ApplicationRunner,
     applicant,
@@ -24,6 +24,7 @@ from .core import (
     Runner,
     connect,
     detail,
+    job_at_url,
     put,
     save_settings,
     settings,
@@ -161,10 +162,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": "Forbidden"}, 403)
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if length > 200000:
+            if length < 0 or length > 200000:
                 return self.reply({"error": "Request too large"}, 413)
             value = json.loads(self.rfile.read(length) or "{}")
-            if self.path == "/api/settings":
+            if self.path == "/api/linkedin/search":
+                limit = value.get("limit", 25)
+                if type(limit) is not int or not 1 <= limit <= 100:
+                    raise ValueError("Укажи лимит от 1 до 100")
+                jobs = linkedin.search(value.get("url") or settings().get("linkedin_search_url") or linkedin.DEFAULT_SEARCH)
+                selected = jobs[:limit]
+                added = 0
+                ids = []
+                for job in reversed(selected):
+                    added += put(job)
+                    with connect() as db:
+                        ids.append(job_at_url(db, job["url"])["id"])
+                return self.reply({"found": len(jobs), "added": added, "existing": len(ids)-added, "job_ids": ids[::-1]})
+            elif self.path == "/api/settings":
                 save_settings(value)
             elif self.path == "/api/applicant":
                 save_applicant(value)
